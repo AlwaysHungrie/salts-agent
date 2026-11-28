@@ -30,6 +30,7 @@ import {
   signSolanaTransaction,
   walletAddresses,
 } from "./chain-wallet";
+import { NO_TRAIN } from "./openrouter";
 
 /**
  * Something the agent can do beyond writing. Tool capabilities give the model functions;
@@ -977,7 +978,7 @@ export const TOOLS: ToolSpec[] = [
           Authorization: `Bearer ${ctx.openrouterKey}`,
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({
+        body: JSON.stringify({ provider: NO_TRAIN,
           model: transcript ? ctx.config.model : ctx.config.youtube_model,
           messages: [
             {
@@ -1120,7 +1121,7 @@ export const TOOLS: ToolSpec[] = [
           Authorization: `Bearer ${ctx.openrouterKey}`,
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({
+        body: JSON.stringify({ provider: NO_TRAIN,
           model: ctx.config.image_model,
           modalities: ["image", "text"],
           messages: [{ role: "user", content }],
@@ -1188,7 +1189,7 @@ export const TOOLS: ToolSpec[] = [
           Authorization: `Bearer ${ctx.openrouterKey}`,
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({
+        body: JSON.stringify({ provider: NO_TRAIN,
           model: ctx.config.voice_model,
           // OpenRouter's rules: audio output requires `stream`, and streams only offer `pcm16`,
           // which `pcm16ToOggOpus` packs into the Ogg Opus chat apps play.

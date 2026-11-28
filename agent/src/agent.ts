@@ -23,7 +23,6 @@ import {
   turnCost,
 } from "./openrouter";
 import {
-  AGENT_SEPARATOR,
   agentIdOf,
   type Config,
   DEFAULT_CONFIG,
@@ -367,11 +366,7 @@ export class SessionAgent extends Think<Env> {
       apiKey: key,
       baseURL: "https://openrouter.ai/api/v1",
       fetch: async (input, init) => {
-        // Meta's terms bar WhatsApp content from reaching providers that train on it.
-        const request = prepareOpenRouterRequest(
-          init as RequestInit,
-          session.includes(`${AGENT_SEPARATOR}wa-`)
-        );
+        const request = prepareOpenRouterRequest(init as RequestInit);
         const res = await fetch(input as RequestInfo, request as RequestInit);
         if (res.ok) {
           return stripUnsupportedAnnotations(

@@ -39,6 +39,13 @@ export type ChatRequestBody = {
   messages?: { role?: string; content?: string | ContentPart[] }[];
 };
 
+/**
+ * The provider rule on every OpenRouter call: only hosts that do not train on prompts.
+ * Google's Limited Use policy bars Workspace data (Calendar events) from reaching models
+ * that train on it, and WhatsApp content is barred by Meta's terms.
+ */
+export const NO_TRAIN = { data_collection: "deny" } as const;
+
 /** Anthropic's five-minute cache, the only kind a breakpoint here asks for. */
 export const CACHE_CONTROL = { type: "ephemeral" } as const;
 
@@ -50,21 +57,16 @@ const FP8_ONLY = "z-ai/";
 
 /**
  * Add what the AI SDK does not send: `usage.include` for the real cost, the Anthropic
- * cache breakpoint, (for WhatsApp) the no-training provider rule, and fp8 hosts for GLM.
+ * cache breakpoint, the no-training provider rule, and fp8 hosts for GLM.
  */
-export function prepareOpenRouterRequest(
-  init: RequestInit | undefined,
-  noTrain = false
-): RequestInit | undefined {
+export function prepareOpenRouterRequest(init: RequestInit | undefined): RequestInit | undefined {
   if (!init || typeof init.body !== "string") return init;
   try {
     const body = JSON.parse(init.body) as ChatRequestBody;
-    const reported = body.usage?.include === true;
-    const marked = markCacheablePrefix(body);
+    markCacheablePrefix(body);
     const fp8 = (body.model ?? "").startsWith(FP8_ONLY);
-    if (reported && !marked && !noTrain && !fp8) return init;
     body.usage = { ...body.usage, include: true };
-    if (noTrain) body.provider = { ...body.provider, data_collection: "deny" };
+    body.provider = { ...body.provider, ...NO_TRAIN };
     if (fp8) body.provider = { ...body.provider, quantizations: ["fp8"] };
     return { ...init, body: JSON.stringify(body) };
   } catch {

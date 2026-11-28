@@ -6,6 +6,7 @@ import { toArrayBuffer } from "../util/bytes";
 import { getAttachment, readBase64 } from "./attachments";
 import { isForwardable, PARSE_CACHE_DIR } from "./files";
 import type { Attachment, SessionHost } from "./types";
+import { NO_TRAIN } from "../openrouter";
 
 /**
  * OpenRouter's PDF parser: `mistral-ocr` reads scans and tables. Billed per page, so a
@@ -113,7 +114,7 @@ export async function ensureParsed(host: SessionHost, attachment: Attachment): P
         authorization: `Bearer ${host.openrouterKey()}`,
         "content-type": "application/json",
       },
-      body: JSON.stringify({
+      body: JSON.stringify({ provider: NO_TRAIN,
         model: host.model(),
         // One token is enough: the annotation is attached to the message either way,
         // and nothing here reads what the model actually said.

@@ -23,7 +23,7 @@ This matters most for reminders and scheduled tasks. A reminder that comes due a
 
 ## Some models do not work on WhatsApp
 
-Meta does not allow WhatsApp messages to be used to train AI models, so your agent only sends WhatsApp messages to model providers that promise not to train on them. Some models are not available from any such provider. These models work in your browser and on Telegram, but not on WhatsApp.
+Meta does not allow WhatsApp messages to be used to train AI models, so your agent only sends messages to model providers that promise not to train on them. Some models are not available from any such provider, and they do not work on any channel.
 
 If your agent replies in the browser but not on WhatsApp, pick a different model in **Settings** and try again.
 
