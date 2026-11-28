@@ -20,7 +20,7 @@ Before you trust your agent with anything personal, it is worth knowing where yo
 
 Your agent does not write its replies itself. Every time you send it a message, the conversation, your custom instructions and anything your agent has read for you, such as a file or a web page, are sent through OpenRouter to the company that makes the model you picked, such as Anthropic, Google or DeepSeek.
 
-Each of these companies has its own privacy policy. On OpenRouter, you can choose not to use providers that train their models on your data, under **Settings** → **Privacy** in your OpenRouter account. On WhatsApp, your agent already only uses providers that do not, since Meta requires it.
+Each of these companies has its own privacy policy. Your agent only sends your messages and files to providers that promise not to train on them, on every channel.
 
 If you talk to your agent on Telegram or WhatsApp, your messages also pass through Telegram or Meta, as any other chat on those apps does.
 

@@ -36,6 +36,7 @@ import { inWords, textOf, toolNotesOf } from "./format";
 import { transcribeAttachment } from "./transcribe";
 import { type SearchDocument } from "./search";
 import type { Attachment, SessionHost } from "./types";
+import { NO_TRAIN } from "../openrouter";
 
 /** What the model is told a compaction summary is, ahead of the summary itself. */
 export const SUMMARY_PREAMBLE =
@@ -341,7 +342,7 @@ async function embed(host: SessionHost, model: string, texts: string[]): Promise
       authorization: `Bearer ${host.openrouterKey()}`,
       "content-type": "application/json",
     },
-    body: JSON.stringify({ model, input: texts }),
+    body: JSON.stringify({ provider: NO_TRAIN, model, input: texts }),
   });
   if (!res.ok) throw new Error(`embeddings ${res.status}: ${(await res.text()).slice(0, 300)}`);
   const json = (await res.json()) as {

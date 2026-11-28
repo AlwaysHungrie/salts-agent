@@ -170,31 +170,25 @@ describe("prepareOpenRouterRequest", () => {
     expect(body.messages?.[3]?.content).toBe("a long workbook map");
   });
 
-  it("forbids providers that train on the data only when asked to", () => {
-    // WhatsApp turns: Meta's terms bar their content from training-data providers.
-    const pinned = JSON.parse(
-      prepareOpenRouterRequest(request(anthropic({ model: "vendor/model" })), true)?.body as string
-    ) as Body;
-    expect(pinned.provider?.data_collection).toBe("deny");
-    expect(pinned.usage?.include).toBe(true);
-    expect(prepared(anthropic({ model: "vendor/model" })).provider).toBeUndefined();
+  it("forbids providers that train on the data, on every request", () => {
+    // Google's Limited Use policy (Calendar) and Meta's terms (WhatsApp) both bar it.
+    expect(prepared(anthropic({ model: "vendor/model" })).provider?.data_collection).toBe("deny");
+    expect(prepared(anthropic()).provider?.data_collection).toBe("deny");
+    expect(prepared({ model: "deepseek/deepseek-v4-flash", messages: [] }).provider).toEqual({
+      data_collection: "deny",
+    });
   });
 
   it("pins even a body that needed nothing else", () => {
     const ready: Body = { model: "vendor/model", messages: [], usage: { include: true } };
-    const init = prepareOpenRouterRequest(request(ready), true);
+    const init = prepareOpenRouterRequest(request(ready));
     expect((JSON.parse(init?.body as string) as Body).provider?.data_collection).toBe("deny");
   });
 
-  it("sends GLM only to fp8 hosts, and leaves other models' hosts alone", () => {
+  it("sends GLM only to fp8 hosts, as well as to no-training ones", () => {
     const glm: Body = { model: "z-ai/glm-5.3", messages: [], usage: { include: true } };
-    expect(prepared(glm).provider?.quantizations).toEqual(["fp8"]);
-    const both = JSON.parse(prepareOpenRouterRequest(request(glm), true)?.body as string) as Body;
-    expect(both.provider).toEqual({ data_collection: "deny", quantizations: ["fp8"] });
-    expect(prepared(anthropic()).provider).toBeUndefined();
-    expect(
-      prepared({ model: "deepseek/deepseek-v4-flash", messages: [] }).provider
-    ).toBeUndefined();
+    expect(prepared(glm).provider).toEqual({ data_collection: "deny", quantizations: ["fp8"] });
+    expect(prepared(anthropic()).provider?.quantizations).toBeUndefined();
   });
 
   it("hands back anything it cannot read", () => {

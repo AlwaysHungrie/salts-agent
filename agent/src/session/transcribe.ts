@@ -3,6 +3,7 @@ import { bytesToBase64, toArrayBuffer } from "../util/bytes";
 import { getAttachment } from "./attachments";
 import { audioFormat, isAudioAttachment } from "./files";
 import type { SessionHost } from "./types";
+import { NO_TRAIN } from "../openrouter";
 
 /**
  * Transcribe audio through an OpenRouter chat model (there is no transcription route),
@@ -21,7 +22,7 @@ export async function transcribe(
       Authorization: `Bearer ${host.openrouterKey()}`,
       "Content-Type": "application/json",
     },
-    body: JSON.stringify({
+    body: JSON.stringify({ provider: NO_TRAIN,
       model: host.config().transcription_model,
       messages: [
         {
