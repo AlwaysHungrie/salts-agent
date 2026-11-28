@@ -19,7 +19,7 @@ export const LEGAL = {
   courts: "Mumbai, India",
   email: "salts-dev@proton.me",
   site: "salts.dev",
-  updated: "24 November 2026",
+  updated: "29 November 2026",
   minimumAge: 18,
   /** One month, extendable by two. */
   responseDays: 30,
@@ -201,7 +201,7 @@ export const TERMS: LegalDoc = {
         `As between you and us, you retain all right, title and interest in your Inputs. You grant us a worldwide, non-exclusive, royalty-free licence to host, store, reproduce, transmit and process your Inputs and Outputs solely to the extent necessary to operate the Service for you, including transmission to the Model Providers and Connected Services your configuration specifies. This licence terminates when you delete the material or the Agent that holds it.`,
         `You represent that you hold the rights necessary to submit each Input and that its submission and processing does not breach any obligation owed to a third party.`,
         `As between you and us, you own the Outputs generated for you, subject to the terms of the applicable Model Provider. Outputs are generated probabilistically, and identical or similar Outputs may be generated for other users. We make no claim to exclusivity in any Output.`,
-        `We do not use your Inputs or Outputs to train models. Model Providers may do so under their own terms; where that matters to you, select a Model Provider whose terms prohibit it.`,
+        `We do not use your Inputs or Outputs to develop, improve or train any model, and we do not send them to anyone who does. Every model call the Service makes instructs OpenRouter to route it only to Model Providers that do not collect the data for training. This restriction applies to every Agent and every key and cannot be switched off, including at your request. A model with no such provider is not served.`,
         `OUTPUTS MAY BE INACCURATE, INCOMPLETE OR FABRICATED, AND DO NOT CONSTITUTE LEGAL, MEDICAL, FINANCIAL OR OTHER PROFESSIONAL ADVICE. You are solely responsible for evaluating an Output before relying upon it and for any action an Agent takes on your instruction, including tool calls, scheduled tasks and messages it sends.`,
         `We may remove content that we reasonably believe breaches clause 10, and may use automated means to detect material we are legally obliged to act upon.`,
       ],
@@ -361,8 +361,8 @@ export const PRIVACY: LegalDoc = {
           ],
           [
             "Credentials",
-            "OpenRouter keys in your Wallet, Telegram bot token and username, WhatsApp access token and phone number ID, search API key, MCP server URLs and headers",
-            "You; OpenRouter, for a key created by connecting your OpenRouter account or by a purchase",
+            "OpenRouter keys in your Wallet, Telegram bot token and username, WhatsApp access token and phone number ID, search API key, MCP server URLs and headers, Google Calendar access and refresh tokens",
+            "You; OpenRouter, for a key created by connecting your OpenRouter account or by a purchase; Google, when you connect Google Calendar",
           ],
           [
             "Conversation content",
@@ -402,7 +402,7 @@ export const PRIVACY: LegalDoc = {
       summary: "Why we use each kind of data, and the legal ground for it.",
       clauses: [
         `We process personal data for the purposes and on the legal bases set out below. Where we rely on legitimate interests, the interest is stated.`,
-        `We do not sell personal data, do not use conversation content for advertising or profiling, and do not use it to train models of our own.`,
+        `We do not sell personal data, do not use conversation content for advertising or profiling, and do not use it, or allow it to be used, to train any model.`,
       ],
       table: {
         caption: "Processing purposes and legal bases",
@@ -449,7 +449,7 @@ export const PRIVACY: LegalDoc = {
       clauses: [
         `We share personal data with the service providers listed below, each under a contract that limits its use of the data to providing its service to us.`,
         `We will give notice within the Service or by email before adding or replacing a service provider that processes your conversation content, and you may object by writing to ${LEGAL.email} within ${LEGAL.noticeDays} days. Where an objection cannot be accommodated, you may delete the affected Agent.`,
-        `Content sent to a Model Provider or a Connected Service is processed by that party under its own terms. Some Model Providers use inputs and outputs to improve their models; where that matters to you, select a provider whose terms exclude it. An MCP server you connect is a third party of your choosing, which we do not vet.`,
+        `Every model call the Service makes instructs OpenRouter to route it only to Model Providers that do not collect the data for training. This applies to every model, every Agent and every key, including a key from your own OpenRouter account, and cannot be switched off, including at your request. A Model Provider otherwise processes content under its own terms, and so does a Connected Service. Where you use a key from your own OpenRouter account, any logging you enable in that account is governed by OpenRouter's terms, not ours. An MCP server you connect is a third party of your choosing, which we do not vet.`,
         `We may also disclose personal data where required by law, court order or a binding request from a competent authority, and to a successor in connection with the transfer of the Service to a company or a buyer, in which case we will notify you.`,
         `We disclose personal data to a public authority only where we are legally required to. For every such request we (a) review whether it is lawful and within the authority's powers; (b) challenge it, or ask for it to be narrowed, where we consider it unlawful, overbroad or unclear; (c) disclose only the minimum personal data needed to comply; and (d) keep a record of the request, our response, the legal basis we relied on and the people involved.`,
       ],
@@ -468,6 +468,11 @@ export const PRIVACY: LegalDoc = {
             "Model Providers",
             "Generating the Output for a call routed by OpenRouter; identity depends on the model you select",
             "Varies by provider",
+          ],
+          [
+            "Google LLC",
+            "Reading and changing events in the Google Calendar you connect, on your Agent's request",
+            "United States and other countries",
           ],
           ["Telegram Messenger Inc.", "Delivering messages to and from a bot you connect", "Varies; see Telegram's policy"],
           [
@@ -633,14 +638,27 @@ export const PRIVACY: LegalDoc = {
       ],
     },
     {
-      heading: "16. Changes to this Policy",
+      heading: "16. Google user data",
+      summary:
+        "Your Agent uses your Google Calendar only to do what you ask. It is never used to train a model, sold or used for ads.",
+      clauses: [
+        `When you connect Google Calendar, ${P} asks Google for two permissions only: to see and edit events in your calendars (calendar.events) and to see the list of your calendars (calendar.calendarlist.readonly). We do not request permission to create, share or delete calendars.`,
+        `Your Agent reads or changes Calendar events only when you, or someone you allow to message the Agent, ask it to. The events it reads are sent to the Model Provider, through OpenRouter, as context for that request only, and become part of that conversation, which is kept and deleted as described in section 9.`,
+        `We do not use Google user data to develop, improve or train any model, whether generalised or personalised, and we do not transfer it to anyone who does. Every model call carries the restriction described in section 5, which cannot be switched off.`,
+        `We do not sell Google user data, use it for advertising, or let any person read it, except where you give us permission for a specific message or where it is needed for security or to comply with law.`,
+        `When you disconnect Google Calendar or delete the Agent, we revoke the access token at Google and delete the stored tokens. You can also remove ${P}'s access at any time from your Google Account permissions page.`,
+        `${P}'s use and transfer of information received from Google APIs adheres to the Google API Services User Data Policy, including the Limited Use requirements.`,
+      ],
+    },
+    {
+      heading: "17. Changes to this Policy",
       summary: "We date each version and tell you when a change is material.",
       clauses: [
         `We may amend this Policy. The "Last updated" date identifies the current version. Where an amendment materially affects the processing of your personal data, we will notify you within the Service or by email before it takes effect.`,
       ],
     },
     {
-      heading: "17. Contact and complaints",
+      heading: "18. Contact and complaints",
       summary: "Where to write, and who to complain to if we get it wrong.",
       clauses: [
         `${O}, ${LEGAL.country}. Email: ${LEGAL.email}.`,
