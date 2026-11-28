@@ -16,6 +16,7 @@ import {
 } from "./format";
 import { streamSentence } from "./live";
 import type { Attachment, SessionHost } from "./types";
+import { NO_TRAIN } from "../openrouter";
 
 /** Asked once, on the first turn, to turn the opening exchange into a sidebar title. */
 export const TITLE_PROMPT =
@@ -315,7 +316,7 @@ export async function nameSession(host: SessionHost, userMessage: string, reply:
         Authorization: `Bearer ${host.openrouterKey()}`,
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({
+      body: JSON.stringify({ provider: NO_TRAIN,
         model: host.model(),
         messages: [
           { role: "system", content: TITLE_PROMPT },

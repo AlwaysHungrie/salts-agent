@@ -1,5 +1,6 @@
 import type { McpServerRow, McpTool } from "../mcp";
 import type { Config } from "../registry";
+import { NO_TRAIN } from "../openrouter";
 
 /**
  * Keep at most this many tools (a model otherwise keeps most of them), and read only
@@ -68,7 +69,7 @@ export async function recommendMcpTools(
       Authorization: `Bearer ${config.openrouter_api_key}`,
       "Content-Type": "application/json",
     },
-    body: JSON.stringify({
+    body: JSON.stringify({ provider: NO_TRAIN,
       model: config.model,
       messages: [
         { role: "system", content: RECOMMEND_PROMPT },
