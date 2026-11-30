@@ -1,4 +1,31 @@
-import type { Config, ListLimits, Memory, SessionRegistry, UserList, UserLists } from "./registry";
+import type {
+  Aggregate,
+  Cell,
+  ColumnChange,
+  ColumnSpec,
+  Config,
+  DateRange,
+  ListKind,
+  ListLimits,
+  Memory,
+  Period,
+  RowFilter,
+  SessionRegistry,
+  SheetLimits,
+  SheetPage,
+  SheetRow,
+  UserList,
+  UserLists,
+} from "./registry";
+import {
+  AGGREGATE_FNS,
+  COLUMN_TYPES,
+  FILTER_OPS,
+  PERIODS,
+  describeColumn,
+  describeRow,
+  showCell,
+} from "./registry/sheet";
 import { listName } from "./registry";
 import type { DeploymentSettings } from "./settings";
 import {
@@ -126,8 +153,11 @@ export const TELEGRAM_WHITELIST_DEFAULTS = {
 } as const;
 
 /** How the model is to use its user's lists; see `systemPrompt` for the index it is shown. */
-export const LISTS_INSTRUCTIONS =
-  'You keep lists for the user: named lists of short entries, such as shopping, to-dos, books to read, places to visit, people to call or ideas. The same lists are shared by every one of the user\'s agents and conversations, so what you add here is there in their next chat. The lists that exist are named in this prompt with how many entries each holds; read_list shows a list\'s entries with their ids. Use the lists whenever the user wants something noted, tracked, ticked off or reviewed that belongs on one, even when they do not say "list": "we\'re out of milk" adds milk to the shopping list, "what do I still need to buy?" reads it. Before creating a list, check whether one already fits and use that; create a new one only for a new kind of thing, with a short plain name and a one-line description of what belongs on it. Read a list before editing or removing entries so you act on its current ids. Remove an entry once it is done or bought, unless the user wants it kept. Delete a whole list only when the user asks. Keep each entry to one item, written so it makes sense on its own. Do not use lists for one-off answers.';
+export const LISTS_INSTRUCTIONS = [
+  'You keep lists for the user: named lists of short entries, such as shopping, to-dos, books to read, places to visit, people to call or ideas. The same lists are shared by every one of the user\'s agents and conversations, so what you add here is there in their next chat. The lists that exist are named in this prompt with how many entries each holds; read_list shows a list\'s entries with their ids. Use the lists whenever the user wants something noted, tracked, ticked off or reviewed that belongs on one, even when they do not say "list": "we\'re out of milk" adds milk to the shopping list, "what do I still need to buy?" reads it. Before creating a list, check whether one already fits and use that; create a new one only for a new kind of thing, with a short plain name and a one-line description of what belongs on it. Read a list before editing or removing entries so you act on its current ids. Remove an entry once it is done or bought, unless the user wants it kept. Delete a whole list only when the user asks. Keep each entry to one item, written so it makes sense on its own. Do not use lists for one-off answers.',
+  "A list is either a doc (entries of text, as above) or a sheet: a small spreadsheet with typed columns (text, number, date as yyyy-mm-dd, bool, choice). Use a sheet for anything with amounts to total or compare, such as sales, expenses, stock or hours; use a doc for everything else. Before creating a sheet, propose its columns to the user and wait for them to confirm. Log each fact as one row with add_rows, e.g. \"sold 3 diaries at 150 each, courier 60\" is one row. Anything worked out from other values is a computed column (a row-level formula over the same row's columns, by name: profit = qty * price - courier) or a summary (a whole-sheet value: total_profit = SUM(profit)); never type a worked-out value into a row. Money is a plain number; put the currency in the sheet's description. Answer every question about the numbers with read_sheet or query_sheet and quote the figures the tool returns: never do arithmetic yourself, not even a sum of two numbers. The sheets in this prompt show their columns, summaries with current values and latest rows; read_sheet shows the rest.",
+  'Example: a seller says "track my diary sales". You propose: date (date), product (text), qty (number), price (number), courier (number), returned (bool), and profit = IF(returned, -courier, qty * price - courier). They agree, so create_list with kind "sheet" and those columns, then set_summaries total_profit = SUM(profit). "Sold 3 diaries at 150, courier 60" → add_rows [{date: today, product: "diary", qty: 3, price: 150, courier: 60}]. "Profit this week?" → query_sheet with aggregates [{fn: "sum", column: "profit"}] and a date range from this week\'s Monday; reply with the number it returns. "Which product loses money?" → query_sheet grouped by product.',
+].join("\n\n");
 
 export const CAPABILITIES: Capability[] = [
   {
@@ -406,6 +436,13 @@ export const CAPABILITIES: Capability[] = [
       "edit_list_item",
       "remove_from_list",
       "delete_list",
+      "define_columns",
+      "set_summaries",
+      "add_rows",
+      "update_rows",
+      "remove_rows",
+      "read_sheet",
+      "query_sheet",
     ],
     fields: [],
   },
@@ -550,6 +587,49 @@ export type ToolSpec = {
   description: string;
   parameters: Record<string, unknown>;
   run: (args: Record<string, unknown>, ctx: ToolContext) => Promise<string>;
+};
+
+/** A sheet column as the tools take it. */
+const COLUMN_SCHEMA = {
+  type: "object",
+  properties: {
+    name: {
+      type: "string",
+      description: "Letters, digits and underscores, starting with a letter: unit_price.",
+    },
+    type: { type: "string", enum: [...COLUMN_TYPES] },
+    required: { type: "boolean" },
+    options: {
+      type: "array",
+      items: { type: "string" },
+      description: "A choice column's options.",
+    },
+    formula: {
+      type: "string",
+      description: "Makes it a computed column: an expression over the row's columns by name.",
+    },
+  },
+  required: ["name", "type"],
+};
+
+/** The row filter and date range read_sheet and query_sheet both take. */
+const FILTER_PARAMS = {
+  filter: {
+    type: "object",
+    description: "Only rows where column op value.",
+    properties: {
+      column: { type: "string" },
+      op: { type: "string", enum: [...FILTER_OPS] },
+      value: { type: ["string", "number", "boolean"] },
+    },
+    required: ["column", "op", "value"],
+  },
+  date_column: {
+    type: "string",
+    description: "The date column from/to apply to; defaults to the first date column.",
+  },
+  from: { type: "string", description: "Earliest date, yyyy-mm-dd, inclusive." },
+  to: { type: "string", description: "Latest date, yyyy-mm-dd, inclusive." },
 };
 
 const str = (v: unknown, fallback = "") => (typeof v === "string" ? v : fallback);
@@ -1290,23 +1370,43 @@ export const TOOLS: ToolSpec[] = [
   {
     name: "create_list",
     description:
-      "Create a new, empty list for the user. Check the lists you were shown first: use one that already fits instead of making a second.",
+      'Create a new, empty list for the user. Check the lists you were shown first: use one that already fits instead of making a second. kind "doc" (the default) holds entries of text; kind "sheet" is a small spreadsheet, created with its columns after the user has confirmed them.',
     parameters: {
       type: "object",
       properties: {
         name: { type: "string", description: "A short plain name, e.g. Shopping." },
         description: {
           type: "string",
-          description: "One line on what belongs on this list.",
+          description:
+            "One line on what belongs on this list. For a sheet with money, name the currency.",
+        },
+        kind: { type: "string", enum: ["doc", "sheet"], description: 'Default "doc".' },
+        columns: {
+          type: "array",
+          description: "A sheet's columns, in order. Not used for a doc.",
+          items: COLUMN_SCHEMA,
         },
       },
       required: ["name"],
     },
     async run(args, ctx) {
+      const kind = (str(args.kind) || "doc") as ListKind;
+      const columns = Array.isArray(args.columns) ? (args.columns as ColumnSpec[]) : [];
       const list = await (
         await ctx.lists()
-      ).create(str(args.name), str(args.description), listLimits(ctx));
-      return `Created the list "${list.name}".`;
+      ).create(
+        str(args.name),
+        str(args.description),
+        listLimits(ctx),
+        kind,
+        columns,
+        sheetLimits(ctx)
+      );
+      if (kind !== "sheet") return `Created the list "${list.name}".`;
+      const sheet = (await (
+        await ctx.lists()
+      ).readSheet(list.name, {}, sheetLimits(ctx))) as SheetPage;
+      return `Created the sheet "${list.name}" with columns: ${sheet.columns.map(describeColumn).join(", ")}.`;
     },
   },
   {
@@ -1382,6 +1482,259 @@ export const TOOLS: ToolSpec[] = [
       return removed === 0
         ? "No entry with those ids is on that list; read it again for the current ids."
         : `Removed ${removed} ${removed === 1 ? "entry" : "entries"}.`;
+    },
+  },
+  {
+    name: "define_columns",
+    description:
+      "Change a sheet's columns: add, rename, retype or remove them, and set or clear a computed column's formula. The changes are applied in order and checked together against every existing row; if anything does not fit, nothing changes. A formula is a row-level expression over the same row's columns by name, e.g. qty * price - courier; it may call " +
+      "SUM, AVERAGE, MIN, MAX, COUNT, COUNTIF, SUMIF, IF, IFERROR, AND, OR, NOT, ROUND, ABS, MOD, DATE, TODAY, YEAR, MONTH, DAY, WEEKDAY, WEEKNUM and similar. Returns each computed column's value in the latest row.",
+    parameters: {
+      type: "object",
+      properties: {
+        name: { type: "string", description: "The sheet's name." },
+        changes: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              op: {
+                type: "string",
+                enum: ["add", "rename", "retype", "remove", "set_formula", "clear_formula"],
+              },
+              column: { type: "string", description: "The column changed (every op but add)." },
+              name: { type: "string", description: "add: the new column's name." },
+              to: { type: "string", description: "rename: the new name." },
+              type: { type: "string", enum: [...COLUMN_TYPES], description: "add, retype." },
+              required: { type: "boolean", description: "add, retype." },
+              options: {
+                type: "array",
+                items: { type: "string" },
+                description: "add, retype: a choice column's options.",
+              },
+              formula: { type: "string", description: "add, set_formula: makes it computed." },
+            },
+            required: ["op"],
+          },
+        },
+      },
+      required: ["name", "changes"],
+    },
+    async run(args, ctx) {
+      const changes = (Array.isArray(args.changes) ? args.changes : []) as ColumnChange[];
+      const result = await (
+        await ctx.lists()
+      ).defineColumns(str(args.name), changes, sheetLimits(ctx));
+      const lines = [
+        `Columns of "${listName(str(args.name))}" now: ${result.columns.map(describeColumn).join(", ")}.`,
+      ];
+      for (const [column, value] of Object.entries(result.samples)) {
+        const errs = result.errors[column] ?? 0;
+        lines.push(
+          `${column} in the latest row: ${showCell(value as Cell)}${errs ? ` (${errs} rows give an error)` : ""}`
+        );
+      }
+      return lines.join("\n");
+    },
+  },
+  {
+    name: "set_summaries",
+    description:
+      'Add, change or remove a sheet\'s named summaries: whole-sheet values such as total_profit = SUM(profit) or loss_rows = COUNTIF(profit, "<0"). In a summary a column name stands for the whole column, and other summaries may be used by name. Checked and evaluated before saving; returns every summary with its current value.',
+    parameters: {
+      type: "object",
+      properties: {
+        name: { type: "string", description: "The sheet's name." },
+        set: {
+          type: "array",
+          description: "Summaries to add, or to change when the name exists.",
+          items: {
+            type: "object",
+            properties: {
+              name: { type: "string", description: "e.g. total_profit" },
+              formula: { type: "string", description: "e.g. SUM(profit)" },
+            },
+            required: ["name", "formula"],
+          },
+        },
+        remove: { type: "array", items: { type: "string" }, description: "Names to remove." },
+      },
+      required: ["name"],
+    },
+    async run(args, ctx) {
+      const summaries = await (
+        await ctx.lists()
+      ).setSummaries(
+        str(args.name),
+        (Array.isArray(args.set) ? args.set : []) as { name: string; formula: string }[],
+        (Array.isArray(args.remove) ? args.remove : []).map((r) => str(r)),
+        sheetLimits(ctx)
+      );
+      if (summaries.length === 0) return `"${listName(str(args.name))}" has no summaries now.`;
+      return `Summaries of "${listName(str(args.name))}":\n${summaries
+        .map((s) => `${s.name} = ${s.formula} → ${showCell(s.value as Cell)}`)
+        .join("\n")}`;
+    },
+  },
+  {
+    name: "add_rows",
+    description:
+      "Add rows to a sheet: one object per row, keyed by column name. Leave computed columns out. All or none: if any row has a problem, none are added and every problem is listed. Returns the new rows with their ids and computed values.",
+    parameters: {
+      type: "object",
+      properties: {
+        name: { type: "string", description: "The sheet's name." },
+        rows: {
+          type: "array",
+          items: { type: "object", additionalProperties: true },
+          description: 'e.g. [{"date": "2026-11-28", "product": "diary", "qty": 3, "price": 150}]',
+        },
+      },
+      required: ["name", "rows"],
+    },
+    async run(args, ctx) {
+      const rows = (Array.isArray(args.rows) ? args.rows : [args.rows]) as Record<
+        string,
+        unknown
+      >[];
+      const added = (await (
+        await ctx.lists()
+      ).addRows(str(args.name), rows, sheetLimits(ctx))) as SheetRow[];
+      return `Added to "${listName(str(args.name))}":\n${added.map(describeRow).join("\n")}`;
+    },
+  },
+  {
+    name: "update_rows",
+    description:
+      "Change values in a sheet's rows, by row id. Only the columns given change; null clears a value. All or none. Returns the rows as they now are.",
+    parameters: {
+      type: "object",
+      properties: {
+        name: { type: "string", description: "The sheet's name." },
+        rows: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              id: { type: "integer", description: "The row's id, from read_sheet." },
+              values: { type: "object", additionalProperties: true },
+            },
+            required: ["id", "values"],
+          },
+        },
+      },
+      required: ["name", "rows"],
+    },
+    async run(args, ctx) {
+      const updates = (Array.isArray(args.rows) ? args.rows : []) as {
+        id: number;
+        values: Record<string, unknown>;
+      }[];
+      const rows = (await (
+        await ctx.lists()
+      ).updateRows(str(args.name), updates, sheetLimits(ctx))) as SheetRow[];
+      return `Updated in "${listName(str(args.name))}":\n${rows.map(describeRow).join("\n")}`;
+    },
+  },
+  {
+    name: "remove_rows",
+    description: "Remove rows from a sheet, by their ids.",
+    parameters: {
+      type: "object",
+      properties: {
+        name: { type: "string", description: "The sheet's name." },
+        ids: {
+          type: "array",
+          items: { type: "integer" },
+          description: "Row ids, from read_sheet.",
+        },
+      },
+      required: ["name", "ids"],
+    },
+    async run(args, ctx) {
+      const ids = (Array.isArray(args.ids) ? args.ids : [args.ids]).map(Number);
+      const removed = await (await ctx.lists()).removeRows(str(args.name), ids);
+      return removed === 0
+        ? "No row with those ids is on that sheet; read it again for the current ids."
+        : `Removed ${removed} ${removed === 1 ? "row" : "rows"}.`;
+    },
+  },
+  {
+    name: "read_sheet",
+    description:
+      "Read a sheet: its columns, its summaries with current values, and a page of rows (oldest first) with their ids and computed values. Optionally only the rows matching a filter and/or within a date range.",
+    parameters: {
+      type: "object",
+      properties: {
+        name: { type: "string", description: "The sheet's name." },
+        offset: { type: "integer", description: "Rows to skip; default 0." },
+        limit: { type: "integer", description: "Rows to return; capped by the deployment." },
+        ...FILTER_PARAMS,
+      },
+      required: ["name"],
+    },
+    async run(args, ctx) {
+      const page = (await (
+        await ctx.lists()
+      ).readSheet(
+        str(args.name),
+        {
+          offset: Number(args.offset) || 0,
+          limit: Number(args.limit) || undefined,
+          filter: filterArg(args),
+          range: rangeArg(args),
+        },
+        sheetLimits(ctx)
+      )) as SheetPage;
+      return describeSheetPage(page);
+    },
+  },
+  {
+    name: "query_sheet",
+    description:
+      'Answer a question about a sheet\'s numbers exactly: group its rows by one column (dates optionally by day, week, month or year) and aggregate others (sum, count, avg, min, max), optionally over only the rows matching a filter and/or a date range. Without group_by, aggregates the whole (filtered) sheet. E.g. profit by week: group_by "date", period "week", aggregates [{fn: "sum", column: "profit"}]. Quote the figures it returns.',
+    parameters: {
+      type: "object",
+      properties: {
+        name: { type: "string", description: "The sheet's name." },
+        group_by: { type: "string", description: "A column to group by. Leave out for one total." },
+        period: { type: "string", enum: [...PERIODS], description: "Bucket a date group_by." },
+        aggregates: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              fn: { type: "string", enum: [...AGGREGATE_FNS] },
+              column: { type: "string", description: "A number column; count may leave it out." },
+            },
+            required: ["fn"],
+          },
+        },
+        ...FILTER_PARAMS,
+      },
+      required: ["name", "aggregates"],
+    },
+    async run(args, ctx) {
+      const result = await (
+        await ctx.lists()
+      ).querySheet(str(args.name), {
+        group_by: str(args.group_by) || undefined,
+        period: (str(args.period) || undefined) as Period | undefined,
+        aggregates: (Array.isArray(args.aggregates) ? args.aggregates : []) as Aggregate[],
+        filter: filterArg(args),
+        range: rangeArg(args),
+      });
+      const head = result.aggregates.join(", ");
+      const fmt = (values: unknown[]) =>
+        result.aggregates.map((a, i) => `${a} = ${showCell(values[i] as Cell)}`).join(", ");
+      const lines = result.group_by
+        ? [
+            `Grouped by ${result.group_by} (${head}):`,
+            ...result.groups.map((g) => `${g.key} (${g.rows} rows): ${fmt(g.values)}`),
+            `All ${result.total.rows} rows: ${fmt(result.total.values)}`,
+          ]
+        : [`Over ${result.total.rows} rows: ${fmt(result.total.values)}`];
+      return lines.join("\n");
     },
   },
   {
@@ -1568,6 +1921,55 @@ function listLimits(ctx: ToolContext): ListLimits {
     items: ctx.settings.max_list_items,
     chars: ctx.settings.max_list_item_chars,
   };
+}
+
+/** The deployment's ceilings on the user's sheets. */
+function sheetLimits(ctx: ToolContext): SheetLimits {
+  const s = ctx.settings;
+  return {
+    columns: s.max_sheet_columns,
+    rows: s.max_sheet_rows,
+    summaries: s.max_sheet_summaries,
+    formula_chars: s.max_formula_chars,
+    cell_chars: s.max_sheet_cell_chars,
+    page_rows: s.sheet_read_page_rows,
+  };
+}
+
+function filterArg(args: Record<string, unknown>): RowFilter | undefined {
+  const f = args.filter as RowFilter | undefined;
+  return f && typeof f === "object" && f.column ? f : undefined;
+}
+
+function rangeArg(args: Record<string, unknown>): DateRange | undefined {
+  const from = str(args.from) || undefined;
+  const to = str(args.to) || undefined;
+  return from || to ? { column: str(args.date_column) || undefined, from, to } : undefined;
+}
+
+/** A page of a sheet as the model reads it. */
+export function describeSheetPage(page: SheetPage): string {
+  const lines = [
+    `${page.name}${page.description ? ` — ${page.description}` : ""}`,
+    `Columns: ${page.columns.map(describeColumn).join(", ")}`,
+  ];
+  if (page.summaries.length) {
+    lines.push(
+      `Summaries: ${page.summaries.map((s) => `${s.name} = ${s.formula} → ${showCell(s.value)}`).join("; ")}`
+    );
+  }
+  const filtered = page.matched !== page.total ? ` (${page.matched} of ${page.total} match)` : "";
+  if (page.rows.length === 0) {
+    lines.push(
+      page.matched === 0 ? `No rows${filtered}.` : `No rows past ${page.offset}${filtered}.`
+    );
+    return lines.join("\n");
+  }
+  const end = page.offset + page.rows.length;
+  lines.push(`Rows ${page.offset + 1}–${end} of ${page.matched}${filtered}:`);
+  lines.push(...page.rows.map(describeRow));
+  if (end < page.matched) lines.push(`More rows: read again with offset ${end}.`);
+  return lines.join("\n");
 }
 
 /** A list as the model reads it: a header, then one entry per line with its id. */

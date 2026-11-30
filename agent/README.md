@@ -498,7 +498,7 @@ that page renders, so a new capability needs no frontend change.
 | WhatsApp | a Meta app and number ([docs/whatsapp-setup.md](../docs/whatsapp-setup.md)) | — |
 | MCP servers | the server's URL, or a catalogue template | the server's own |
 | Private Memory | — | `remember`, `recall` |
-| User lists | — | `create_list`, `read_list`, `add_to_list`, `edit_list_item`, `remove_from_list`, `delete_list` |
+| User lists | — | `create_list`, `read_list`, `add_to_list`, `edit_list_item`, `remove_from_list`, `delete_list`; sheets: `define_columns`, `set_summaries`, `add_rows`, `update_rows`, `remove_rows`, `read_sheet`, `query_sheet` |
 | Google Calendar | the deployment's Google OAuth client; the user connects their Google account | `list_calendars`, `list_calendar_events`, `create_calendar_event`, `update_calendar_event`, `delete_calendar_event` |
 | Wallet | networks (RPC URL and tokens) for balances and sends | `wallet_address`, `wallet_balance`, `wallet_transfer`, `send_transaction`, `sign_evm_transaction`, `sign_evm_typed_data`, `sign_solana_transaction` |
 
@@ -509,6 +509,30 @@ and how many entries each holds (entries are read with `read_list`), along with 
 instructions on when to use them; while it is off nothing is loaded and the tools are not
 offered. The files view shows the lists above the chat's own files. Ceilings are the
 `max_user_lists`, `max_list_items` and `max_list_item_chars` deployment settings.
+
+A list has a `kind`: `doc` (entries of text, as above; every list made before sheets is
+one) or `sheet`, a small spreadsheet ([src/registry/sheet.ts](src/registry/sheet.ts)).
+A sheet has ordered columns, each `text`, `number`, `date` (yyyy-mm-dd), `bool` or
+`choice` (fixed options), optionally required. A column with a `formula` is computed: a
+row-level expression over the same row's columns by name (`qty * price - courier`),
+never set by a row. A summary is a named whole-sheet formula (`total_profit =
+SUM(profit)`) in which a column name stands for the whole column. Rows store input
+values only (by column id, so a rename leaves them alone); formulas are evaluated on
+every read by [HyperFormula](https://hyperformula.handsontable.com) (GPL-3.0, licence key
+`gpl-v3`), built from the stored rows and thrown away, with column names translated to
+cell references internally. Every write is checked in the object, all or none, with
+errors written for the model: unknown columns, wrong types, missing required values,
+choices outside the options; formulas with unknown names, cell references, functions
+outside the allow-list (`FORMULA_FUNCTIONS`), circular references or over the length
+limit; a retype or new required column that existing rows do not fit. An evaluation
+error in a cell (`#DIV/0!`) is returned as that string, never as 0, and carries into
+totals. `query_sheet` groups and aggregates in code over the evaluated rows. The
+per-turn index shows each sheet's columns, summaries with values and latest three rows
+until `lists_context_chars` is spent, then only its name and row count. Sheet ceilings:
+`max_sheet_columns`, `max_sheet_rows`, `max_sheet_summaries`, `max_formula_chars`,
+`max_sheet_cell_chars`, `sheet_read_page_rows`; docs and sheets count together against
+`max_user_lists`. A sheet at the shipped limits (5,000 rows × 30 columns) evaluates in
+about 1.2 s; `test/sheet-cpu.test.ts` guards it.
 
 **Google Calendar** connects one Google account per agent over OAuth (PKCE, offline
 access) and calls the Calendar REST API with its token. Google takes neither CIMD nor

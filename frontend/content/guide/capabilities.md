@@ -84,7 +84,9 @@ Anyone who can talk to your agent can ask it what it remembers. If your agent is
 
 Lets your agent keep lists for you, such as groceries, books to read, places to visit or people to call. Ask in your own words, for example "Add eggs and bread to my shopping list", "What's left on my to-do list?" or "Start a list of gift ideas for Mum". Your agent also adds to a list on its own when it fits, so "We're out of milk" puts milk on your shopping list.
 
-Your lists belong to your account, not to one agent. Every agent you own, in every conversation, sees and changes the same lists. To look at them, open **Files** at the top of any conversation: your lists are at the top, under **Lists**. You can download a list from there.
+A list can also be a **sheet**: a small spreadsheet for anything with amounts to add up or compare, such as sales, expenses or stock. Say what you want to track, for example "Help me track my diary sales and profit". Your agent suggests the columns first and creates the sheet once you agree. After that, tell it each sale as it happens, by message or voice note: "Sold 3 diaries at ₹150 each, courier ₹60" becomes one row. Your agent works out values like profit from a formula rather than doing the maths itself, so when you ask "What was my profit this week?" or "Which product loses money?", the answer is an exact figure.
+
+Your lists belong to your account, not to one agent. Every agent you own, in every conversation, sees and changes the same lists. To look at them, open **Files** at the top of any conversation: your lists are at the top, under **Lists**. You can download a list from there. A sheet shows as a table, with its totals above it.
 
 Anyone who can talk to your agent can read and change your lists. If your agent is used by other people, keep this switched off. When it is off, your agent does not see your lists at all, and they stay as they are until you switch it on again.
 

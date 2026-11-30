@@ -529,13 +529,32 @@ export type Attachment = {
 
 export type ScheduledTask = { id: string; prompt: string; when: string };
 
+/** A sheet cell's value. An evaluation error is its spreadsheet string, e.g. "#DIV/0!". */
+export type SheetCell = string | number | boolean | null;
+
+/** A sheet list with its rows evaluated: computed columns carry their formula. */
+export type SheetView = {
+  columns: {
+    name: string;
+    type: "text" | "number" | "date" | "bool" | "choice";
+    required: boolean;
+    options?: string[];
+    formula?: string;
+  }[];
+  summaries: { name: string; formula: string; value: SheetCell }[];
+  rows: { id: number; values: Record<string, SheetCell> }[];
+};
+
 /** One of the owner's lists (User lists capability), shared by every agent and session. */
 export type UserList = {
   id: number;
   name: string;
   description: string;
+  /** A doc holds text entries; a sheet holds typed columns and formulas. */
+  kind?: "doc" | "sheet";
   updated_at: number;
   items: { id: number; text: string }[];
+  sheet?: SheetView;
 };
 
 export type Summary = {

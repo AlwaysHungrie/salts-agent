@@ -99,6 +99,20 @@ export type DeploymentSettings = {
   max_list_items: number;
   /** How long one list entry (or a list's description) may be, in characters. */
   max_list_item_chars: number;
+  /** How many columns one sheet (a list of kind "sheet") may hold, computed ones included. */
+  max_sheet_columns: number;
+  /** How many rows one sheet may hold. */
+  max_sheet_rows: number;
+  /** How many named summary formulas one sheet may hold. */
+  max_sheet_summaries: number;
+  /** How long one sheet formula (computed column or summary) may be, in characters. */
+  max_formula_chars: number;
+  /** How long one text cell of a sheet may be, in characters. */
+  max_sheet_cell_chars: number;
+  /** How many rows read_sheet returns per page. */
+  sheet_read_page_rows: number;
+  /** The most characters the per-turn index of the user's lists may take in the prompt. */
+  lists_context_chars: number;
   /**
    * The service fee on a credit purchase, in basis points of the credit (600 = 6%). It
    * covers OpenRouter's own charge when the Worker tops up a key, and moving the funds.
@@ -234,6 +248,18 @@ export const SETTINGS_FIELDS: readonly SettingsField[] = [
   INT("max_user_lists", 1, 10_000, "lists one account may hold, across its agents"),
   INT("max_list_items", 1, 100_000, "entries one list may hold"),
   INT("max_list_item_chars", 1, 100_000, "characters one list entry may take"),
+  INT("max_sheet_columns", 1, 200, "columns one sheet may hold, computed ones included"),
+  INT("max_sheet_rows", 1, 50_000, "rows one sheet may hold"),
+  INT("max_sheet_summaries", 0, 200, "named summary formulas one sheet may hold"),
+  INT("max_formula_chars", 10, 5000, "characters one sheet formula may take"),
+  INT("max_sheet_cell_chars", 1, 100_000, "characters one text cell of a sheet may take"),
+  INT("sheet_read_page_rows", 1, 1000, "rows read_sheet returns per page"),
+  INT(
+    "lists_context_chars",
+    200,
+    100_000,
+    "characters the per-turn index of the user's lists may take"
+  ),
   INT("wallet_fee_bps", 0, 5000, "service fee on a credit purchase, in basis points (600 = 6%)"),
   INT("max_wallet_purchase_usd", 1, 10_000, "most credit one wallet purchase may buy, in dollars"),
   INT(
