@@ -10,6 +10,11 @@ import { directory, syncSessionCount } from "../worker/stores";
 const methodNotAllowed = () => jsonError("method not allowed", 405);
 
 /** A numeric `?limit=`, falling back to 20. */
+/** How long `/stats` spends backfilling uncached session counts before it answers. */
+const STATS_BACKFILL_MS = 5_000;
+/** Registries woken at once during that backfill. */
+const STATS_BACKFILL_BATCH = 25;
+
 function limitParam(url: URL): number {
   const limit = Number(url.searchParams.get("limit") ?? 20);
   return Number.isFinite(limit) ? limit : 20;
@@ -48,8 +53,16 @@ export async function handleAdmin(
     return await handleBusinessRequests(request, env, url, segments);
   if (route === "stats") {
     // Session counts are cached in the directory; this fills in agents that predate the cache.
+    // Each one wakes that agent's registry, so measure in parallel batches and stop at a
+    // time budget: the counts answer now, and whatever is left is measured on later calls.
     const dir = directory(env);
-    for (const id of await dir.unmeasuredAgents()) await syncSessionCount(env, id);
+    const pending = await dir.unmeasuredAgents();
+    const deadline = Date.now() + STATS_BACKFILL_MS;
+    for (let i = 0; i < pending.length && Date.now() < deadline; i += STATS_BACKFILL_BATCH) {
+      await Promise.all(
+        pending.slice(i, i + STATS_BACKFILL_BATCH).map((id) => syncSessionCount(env, id))
+      );
+    }
     return json(await dir.counts());
   }
   return await handleUsers(request, env, url, segments);

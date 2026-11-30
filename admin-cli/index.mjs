@@ -92,15 +92,28 @@ if (!API_SECRET) {
   process.exit(1);
 }
 
+/** How long one request to the deployment may take before it counts as failed. */
+const CALL_TIMEOUT_MS = 30_000;
+
 /**
  * A call against the deployment, with the owner's secret attached. A refusal throws
  * with the Worker's own `error` line as its message, which is what the status bar shows.
  */
 async function call(pathname, init = {}) {
-  const res = await fetch(`${BASE_URL}${pathname}`, {
-    ...init,
-    headers: { "x-api-secret": API_SECRET, ...(init.headers ?? {}) },
-  });
+  let res;
+  try {
+    res = await fetch(`${BASE_URL}${pathname}`, {
+      signal: AbortSignal.timeout(CALL_TIMEOUT_MS),
+      ...init,
+      headers: { "x-api-secret": API_SECRET, ...(init.headers ?? {}) },
+    });
+  } catch (err) {
+    // A route that never answers would otherwise freeze the dashboard with no message.
+    if (err.name === "TimeoutError") {
+      throw new Error(`${pathname.split("?")[0]} did not answer within ${CALL_TIMEOUT_MS / 1000}s`);
+    }
+    throw err;
+  }
   if (!res.ok) {
     const body = await res.text().catch(() => "");
     let reason = body;

@@ -50,8 +50,8 @@ export function createAgent(
   const fleetName = fleet?.name ?? "";
   storage.sql.exec(
     `INSERT INTO agents (id, name, created_at, updated_at, allowed_emails, admin_email,
-                         fleet_id, fleet_name, metadata)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                         fleet_id, fleet_name, metadata, session_count)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
     id,
     name,
     now,
