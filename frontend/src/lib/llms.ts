@@ -9,7 +9,7 @@ const SITE = "https://salts.dev";
 
 const ABOUT = `# Salts
 
-> Salts runs personal AI agents you talk to in the browser, on Telegram and on WhatsApp. An agent costs nothing while idle; each reply is paid from your own OpenRouter key, from about $0.001 to $0.03 depending on the model. No subscription. Open source (Apache 2.0).
+> Salts runs personal AI agents you talk to in the browser, on Telegram and on WhatsApp. An agent costs nothing while idle; each reply is paid from your own OpenRouter key, from about $0.001 to $0.03 depending on the model. No subscription. Open source (AGPL-3.0).
 
 Key facts:
 
