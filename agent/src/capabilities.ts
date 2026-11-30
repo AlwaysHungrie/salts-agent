@@ -13,7 +13,8 @@ import type {
   SessionRegistry,
   SheetLimits,
   SheetPage,
-  SheetRow,
+  SheetWrite,
+  SummaryValue,
   UserList,
   UserLists,
 } from "./registry";
@@ -155,8 +156,8 @@ export const TELEGRAM_WHITELIST_DEFAULTS = {
 /** How the model is to use its user's lists; see `systemPrompt` for the index it is shown. */
 export const LISTS_INSTRUCTIONS = [
   'You keep lists for the user: named lists of short entries, such as shopping, to-dos, books to read, places to visit, people to call or ideas. The same lists are shared by every one of the user\'s agents and conversations, so what you add here is there in their next chat. The lists that exist are named in this prompt with how many entries each holds; read_list shows a list\'s entries with their ids. Use the lists whenever the user wants something noted, tracked, ticked off or reviewed that belongs on one, even when they do not say "list": "we\'re out of milk" adds milk to the shopping list, "what do I still need to buy?" reads it. Before creating a list, check whether one already fits and use that; create a new one only for a new kind of thing, with a short plain name and a one-line description of what belongs on it. Read a list before editing or removing entries so you act on its current ids. Remove an entry once it is done or bought, unless the user wants it kept. Delete a whole list only when the user asks. Keep each entry to one item, written so it makes sense on its own. Do not use lists for one-off answers.',
-  "A list is either a doc (entries of text, as above) or a sheet: a small spreadsheet with typed columns (text, number, date as yyyy-mm-dd, bool, choice). Use a sheet for anything with amounts to total or compare, such as sales, expenses, stock or hours; use a doc for everything else. Before creating a sheet, propose its columns to the user and wait for them to confirm. Log each fact as one row with add_rows, e.g. \"sold 3 diaries at 150 each, courier 60\" is one row. Anything worked out from other values is a computed column (a row-level formula over the same row's columns, by name: profit = qty * price - courier) or a summary (a whole-sheet value: total_profit = SUM(profit)); never type a worked-out value into a row. Money is a plain number; put the currency in the sheet's description. Answer every question about the numbers with read_sheet or query_sheet and quote the figures the tool returns: never do arithmetic yourself, not even a sum of two numbers. The sheets in this prompt show their columns, summaries with current values and latest rows; read_sheet shows the rest.",
-  'Example: a seller says "track my diary sales". You propose: date (date), product (text), qty (number), price (number), courier (number), returned (bool), and profit = IF(returned, -courier, qty * price - courier). They agree, so create_list with kind "sheet" and those columns, then set_summaries total_profit = SUM(profit). "Sold 3 diaries at 150, courier 60" → add_rows [{date: today, product: "diary", qty: 3, price: 150, courier: 60}]. "Profit this week?" → query_sheet with aggregates [{fn: "sum", column: "profit"}] and a date range from this week\'s Monday; reply with the number it returns. "Which product loses money?" → query_sheet grouped by product.',
+  "A list is either a doc (entries of text, as above) or a sheet: a small spreadsheet with typed columns (text, number, date as yyyy-mm-dd, bool, choice). Use a sheet for anything with amounts to total or compare, such as sales, expenses, stock or hours; use a doc for everything else. Before creating a sheet, propose its columns to the user and wait for them to confirm. Log each fact as one row with add_rows, e.g. \"sold 3 diaries at 150 each, courier 60\" is one row. A return, refund or anything else that happens later is a new row of its own, even when it concerns an earlier sale: never change the earlier row for it. Use update_rows only to correct a mistake in what was entered, and if you are not sure which it is, ask. Anything worked out from other values is a computed column (a row-level formula over the same row's columns, by name: profit = qty * price - courier) or a summary (a whole-sheet value: total_profit = SUM(profit)); never type a worked-out value into a row. Money is a plain number; put the currency in the sheet's description. Answer every question about the numbers with read_sheet or query_sheet and quote the figures the tool returns: never do arithmetic yourself, not even a sum of two numbers. That includes your replies after a write: say what was recorded using the values the tool returned (the row's computed columns, the summaries after the change), and never add a running total, a \"so far\" figure or a worked sum such as \"3 × 150 − 60\" of your own. If the user wants a figure the tool did not give, call query_sheet. The sheets in this prompt show their columns, summaries with current values and latest rows; read_sheet shows the rest.",
+  'Example: a seller says "track my diary sales". You propose: date (date), product (text), qty (number), price (number), courier (number), returned (bool), and profit = IF(returned, -courier, qty * price - courier). They agree, so create_list with kind "sheet" and those columns, then set_summaries total_profit = SUM(profit). "Sold 3 diaries at 150, courier 60" → add_rows [{date: today, product: "diary", qty: 3, price: 150, courier: 60}]. "1 of those diaries came back, courier 60" → add_rows [{date: today, product: "diary", qty: 1, price: 150, courier: 60, returned: true}], a new row, leaving the sale as it was. "Profit this week?" → query_sheet with aggregates [{fn: "sum", column: "profit"}] and a date range from this week\'s Monday; reply with the number it returns. "Which product loses money?" → query_sheet grouped by product.',
 ].join("\n\n");
 
 export const CAPABILITIES: Capability[] = [
@@ -1579,7 +1580,7 @@ export const TOOLS: ToolSpec[] = [
   {
     name: "add_rows",
     description:
-      "Add rows to a sheet: one object per row, keyed by column name. Leave computed columns out. All or none: if any row has a problem, none are added and every problem is listed. Returns the new rows with their ids and computed values.",
+      "Add rows to a sheet: one object per row, keyed by column name. Leave computed columns out. All or none: if any row has a problem, none are added and every problem is listed. Returns the new rows with their ids and computed values, and the sheet's summaries after the change.",
     parameters: {
       type: "object",
       properties: {
@@ -1599,14 +1600,14 @@ export const TOOLS: ToolSpec[] = [
       >[];
       const added = (await (
         await ctx.lists()
-      ).addRows(str(args.name), rows, sheetLimits(ctx))) as SheetRow[];
-      return `Added to "${listName(str(args.name))}":\n${added.map(describeRow).join("\n")}`;
+      ).addRows(str(args.name), rows, sheetLimits(ctx))) as SheetWrite;
+      return `Added to "${listName(str(args.name))}":\n${added.rows.map(describeRow).join("\n")}${summaryLine(added.summaries)}`;
     },
   },
   {
     name: "update_rows",
     description:
-      "Change values in a sheet's rows, by row id. Only the columns given change; null clears a value. All or none. Returns the rows as they now are.",
+      "Correct a mistake in rows already on a sheet, by row id: a wrong amount, a typo. Not for new events: a return, refund or later payment is a new row with add_rows, so the original sale stays as it happened. Only the columns given change; null clears a value. All or none. Returns the rows as they now are, and the sheet's summaries after the change.",
     parameters: {
       type: "object",
       properties: {
@@ -1630,10 +1631,10 @@ export const TOOLS: ToolSpec[] = [
         id: number;
         values: Record<string, unknown>;
       }[];
-      const rows = (await (
+      const updated = (await (
         await ctx.lists()
-      ).updateRows(str(args.name), updates, sheetLimits(ctx))) as SheetRow[];
-      return `Updated in "${listName(str(args.name))}":\n${rows.map(describeRow).join("\n")}`;
+      ).updateRows(str(args.name), updates, sheetLimits(ctx))) as SheetWrite;
+      return `Updated in "${listName(str(args.name))}":\n${updated.rows.map(describeRow).join("\n")}${summaryLine(updated.summaries)}`;
     },
   },
   {
@@ -1653,10 +1654,10 @@ export const TOOLS: ToolSpec[] = [
     },
     async run(args, ctx) {
       const ids = (Array.isArray(args.ids) ? args.ids : [args.ids]).map(Number);
-      const removed = await (await ctx.lists()).removeRows(str(args.name), ids);
+      const { removed, summaries } = await (await ctx.lists()).removeRows(str(args.name), ids);
       return removed === 0
         ? "No row with those ids is on that sheet; read it again for the current ids."
-        : `Removed ${removed} ${removed === 1 ? "row" : "rows"}.`;
+        : `Removed ${removed} ${removed === 1 ? "row" : "rows"}.${summaryLine(summaries as SummaryValue[])}`;
     },
   },
   {
@@ -1921,6 +1922,12 @@ function listLimits(ctx: ToolContext): ListLimits {
     items: ctx.settings.max_list_items,
     chars: ctx.settings.max_list_item_chars,
   };
+}
+
+/** A write's summaries, as a closing line the model can quote, or nothing. */
+function summaryLine(summaries: SummaryValue[]): string {
+  if (summaries.length === 0) return "";
+  return `\nSummaries now: ${summaries.map((s) => `${s.name} = ${showCell(s.value)}`).join(", ")}`;
 }
 
 /** The deployment's ceilings on the user's sheets. */
