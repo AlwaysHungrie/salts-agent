@@ -1302,7 +1302,7 @@ export const TOOLS: ToolSpec[] = [
         when: {
           type: "string",
           description:
-            "Either a delay in seconds ('900'), an ISO 8601 timestamp, or a 5-field cron expression ('0 9 * * *') for a repeating task.",
+            "Either a delay in seconds ('900'), an ISO 8601 timestamp with its UTC offset ('2026-12-01T09:00:00+05:30'), or a 5-field cron expression ('0 9 * * *') for a repeating task. Cron runs in UTC: convert the user's local time with the offset in their message stamps.",
         },
       },
       required: ["prompt", "when"],

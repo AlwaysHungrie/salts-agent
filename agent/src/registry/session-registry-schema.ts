@@ -339,4 +339,10 @@ export const SESSION_REGISTRY_MIGRATIONS: readonly Migration[] = [
       );
     },
   },
+  {
+    name: "time zone",
+    up: (sql) => {
+      addColumnIfMissing(sql, "config", `time_zone TEXT NOT NULL DEFAULT ''`);
+    },
+  },
 ];

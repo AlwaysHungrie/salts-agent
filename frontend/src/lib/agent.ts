@@ -196,6 +196,8 @@ export type Config = {
   /** Mirrored from the agent row; set by renaming the agent, not from this page. */
   agent_name: string;
   system_prompt: string;
+  /** The user's IANA time zone; messages are stamped in it. Empty is UTC. */
+  time_zone: string;
   temperature: number;
   max_tokens: number;
   reasoning_effort: ReasoningEffort;

@@ -21,6 +21,16 @@ export const CAPABILITY_FIELDS: CapabilityField[] = CAPABILITIES.flatMap((c) => 
  */
 export const CORE_SECRETS = ["openrouter_api_key"] as const satisfies readonly (keyof Config)[];
 
+/** True for an IANA time zone name the runtime knows, such as `Asia/Kolkata`. */
+export function isTimeZone(zone: string): boolean {
+  try {
+    new Intl.DateTimeFormat("en", { timeZone: zone });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** Maximum length of each owner's note; both are resent every turn. */
 export const MAX_NOTES = 64_000;
 /**
@@ -45,6 +55,14 @@ export function validateConfig(body: Partial<Config>): Partial<Config> {
     if (body[key] === undefined) continue;
     if (typeof body[key] !== "string") throw new Error(`${key} must be a string`);
     patch[key] = body[key].slice(0, MAX_NOTES);
+  }
+  if (body.time_zone !== undefined) {
+    if (typeof body.time_zone !== "string") throw new Error("time_zone must be a string");
+    const zone = body.time_zone.trim();
+    if (zone && !isTimeZone(zone)) {
+      throw new Error(`unknown time zone: ${zone} (use an IANA name such as Asia/Kolkata)`);
+    }
+    patch.time_zone = zone;
   }
   if (body.temperature !== undefined) {
     if (!Number.isFinite(body.temperature)) throw new Error("temperature must be a number");

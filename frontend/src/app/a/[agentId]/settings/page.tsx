@@ -45,6 +45,20 @@ const REASONING: { id: ReasoningEffort; label: string; hint: string }[] = [
  * exact figure; the dollars underneath are the exact figure. Rounded down, so a
  * nearly-spent agent never reads as having 1% left when it has 0.4%.
  */
+/** Every IANA time zone the browser knows, for the Time zone picker. */
+const TIME_ZONES: string[] =
+  typeof Intl.supportedValuesOf === "function"
+    ? Intl.supportedValuesOf("timeZone")
+    : [];
+
+function browserTimeZone(): string {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone ?? "";
+  } catch {
+    return "";
+  }
+}
+
 function remainingPercent(usd: number, limit: number): number {
   if (limit <= 0) return 100;
   const left = Math.max(0, limit - usd);
@@ -258,6 +272,8 @@ export default function Settings({
   const sent = useRef(0);
   const [unsaved, setUnsaved] = useState(false);
   const nameBox = useRef<HTMLInputElement>(null);
+  /** Whether this visit already filled in an unset time zone from the browser. */
+  const zoneFilled = useRef(false);
   const [metaOpen, setMetaOpen] = useState(false);
   /** Bumped when the meta dialog closes: what it saved (models, locks) is read back. */
   const [reloads, setReloads] = useState(0);
@@ -312,6 +328,20 @@ export default function Settings({
       setWhatsappBusiness(
         payload.capabilities.find((c) => c.id === "whatsapp_business") ?? null,
       );
+      // An agent with no time zone yet takes this browser's, once: every message is
+      // stamped with the date, and UTC gives the wrong day to anyone far from it.
+      if (payload.config.time_zone === "" && !zoneFilled.current) {
+        zoneFilled.current = true;
+        const zone = browserTimeZone();
+        if (zone && zone !== "UTC") {
+          setConfig((c) => (c ? { ...c, time_zone: zone } : c));
+          void fetch(`/api/agents/${encodeURIComponent(agentId)}/config`, {
+            method: "PATCH",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ time_zone: zone }),
+          });
+        }
+      }
     })();
     // Only the first render's cache matters here; later ones are this page's own.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -671,6 +701,24 @@ export default function Settings({
                 </p>
               </Row>
             )}
+
+            <Row
+              title="Time zone"
+              hint="Your agent uses it for today's date and the time, on every channel."
+            >
+              <select
+                value={config.time_zone ?? ""}
+                onChange={(e) => set({ time_zone: e.target.value })}
+                className="bg-field w-full rounded-2xl px-5 py-3 text-sm leading-[1.43] outline-none"
+              >
+                <option value="">UTC</option>
+                {TIME_ZONES.map((z) => (
+                  <option key={z} value={z}>
+                    {z}
+                  </option>
+                ))}
+              </select>
+            </Row>
 
             {!locked.has("reasoning_effort") && (
               <Row

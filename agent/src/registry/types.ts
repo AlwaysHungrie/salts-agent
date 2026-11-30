@@ -16,6 +16,11 @@ export type Config = {
   /** Appended to the built-in system prompt. Empty means "no custom instructions". */
   system_prompt: string;
   /**
+   * The user's IANA time zone (`Asia/Kolkata`). Messages are stamped in it, so "today"
+   * is the user's date. Empty means UTC.
+   */
+  time_zone: string;
+  /**
    * The owner's notes: `private_notes` only the model reads; `public_notes` guests see
    * before starting (and the model is told). Longer than `system_prompt` on purpose.
    */
@@ -112,6 +117,7 @@ export type Config = {
 export const DEFAULT_CONFIG: Omit<Config, "model" | SettableConfigKey> = {
   agent_name: "",
   system_prompt: "",
+  time_zone: "",
   private_notes: "",
   public_notes: "",
   openrouter_api_key: "",

@@ -1407,6 +1407,32 @@ describe("what the agent is told it can reach", () => {
     expect(prompt).not.toContain("Durable Object");
   });
 
+  it("stamps messages in the agent's time zone once one is set", async () => {
+    const { sessionId, email, agentId } = await chatFixture();
+    const patch = (time_zone: string) =>
+      SELF.fetch(
+        `${BASE}/api/agents/${agentId}/config`,
+        as(email, { method: "PATCH", body: JSON.stringify({ time_zone }) })
+      );
+    expect((await patch("Mars/Olympus")).status).toBe(400);
+    expect((await patch("Asia/Kolkata")).ok).toBe(true);
+
+    const token = crypto.randomUUID().slice(0, 8);
+    const before = Date.now();
+    await say(sessionId, email, `hello ${token}`);
+    const all = (await (
+      await fetch(`https://openrouter.ai/__requests?contains=${token}`)
+    ).json()) as { stream?: boolean; messages?: { role: string; content?: unknown }[] }[];
+    const user = String(
+      all.find((b) => b.stream)?.messages?.find((m) => m.role === "user")?.content
+    );
+    // India is UTC+05:30 all year, so the local date is the UTC moment plus 5½ hours.
+    const local = new Date(before + 5.5 * 3600_000).toISOString().slice(0, 10);
+    expect(user).toMatch(
+      new RegExp(`^\\[Sent ${local} \\d{2}:\\d{2} Asia/Kolkata, UTC\\+05:30\\]\\nhello ${token}$`)
+    );
+  });
+
   it("names a configured channel as reach, not as a capability", async () => {
     const { sessionId, email } = await whatsappFixture();
     const token = crypto.randomUUID().slice(0, 8);

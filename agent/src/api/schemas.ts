@@ -59,6 +59,10 @@ export const ConfigSchema = z
     model: z.string(),
     agent_name: z.string(),
     system_prompt: z.string(),
+    time_zone: z.string().openapi({
+      description:
+        "The user's IANA time zone, e.g. Asia/Kolkata; messages are stamped in it. Empty is UTC.",
+    }),
     private_notes: z.string(),
     public_notes: z.string(),
     temperature: z.number(),
