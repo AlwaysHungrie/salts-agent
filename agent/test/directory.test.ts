@@ -348,13 +348,12 @@ describe("deployment counts", () => {
     expect(await dir.distinctUsers()).toBe(1);
   });
 
-  it("reports agents whose session count has never been measured", async () => {
+  it("starts a new agent measured at zero sessions", async () => {
+    // `-1` marks only rows that predate the cached counter; a new agent has no
+    // sessions, so the stats route has nothing to backfill for it.
     await dir.create("a1", "One", "u@x.com", "u@x.com");
-    // `-1` is the mark of a row that predates the cached counter; the stats route
-    // fills those in once rather than treating them as agents with no sessions.
-    expect(await dir.unmeasuredAgents()).toEqual(["a1"]);
-    await dir.setSessionCount("a1", 0);
     expect(await dir.unmeasuredAgents()).toEqual([]);
+    expect((await dir.counts()).sessions).toBe(0);
   });
 });
 
