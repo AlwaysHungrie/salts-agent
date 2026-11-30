@@ -57,6 +57,10 @@ const CallerKeyHeaders = z.object({
     description:
       "An OpenRouter key to pay for this message with, instead of the agent's own key. Used for this turn only and never stored; without it the agent's key is used.",
   }),
+  "x-time-zone": z.string().optional().openapi({
+    description:
+      "The sender's IANA time zone, e.g. Asia/Kolkata. An agent with no time zone of its own adopts it, and stamps messages with the local date and time from then on.",
+  }),
   "x-mcp-servers": z.string().optional().openapi({
     description:
       "Comma-separated MCP server names: this message may use only these of the agent's enabled servers (none, if it names none of them). For this turn only; without it every enabled server is offered.",

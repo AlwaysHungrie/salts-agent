@@ -11,21 +11,21 @@ describe("the sent stamp", () => {
   const ts = Date.UTC(2026, 10, 30, 22, 19);
 
   it("is UTC with no zone set", () => {
-    expect(stampIn(ts, "")).toBe("2026-11-30 22:19 UTC");
-    expect(stampIn(ts, "UTC")).toBe("2026-11-30 22:19 UTC");
+    expect(stampIn(ts, "")).toBe("Mon 2026-11-30 22:19 UTC");
+    expect(stampIn(ts, "UTC")).toBe("Mon 2026-11-30 22:19 UTC");
   });
 
   it("carries the local date, time, zone and offset", () => {
-    expect(stampIn(ts, "Asia/Kolkata")).toBe("2026-12-01 03:49 Asia/Kolkata, UTC+05:30");
-    expect(stampIn(ts, "America/New_York")).toBe("2026-11-30 17:19 America/New_York, UTC-05:00");
+    expect(stampIn(ts, "Asia/Kolkata")).toBe("Tue 2026-12-01 03:49 Asia/Kolkata, UTC+05:30");
+    expect(stampIn(ts, "America/New_York")).toBe("Mon 2026-11-30 17:19 America/New_York, UTC-05:00");
     expect(stampIn(Date.UTC(2026, 6, 1, 12), "Europe/London")).toBe(
-      "2026-07-01 13:00 Europe/London, UTC+01:00"
+      "Wed 2026-07-01 13:00 Europe/London, UTC+01:00"
     );
-    expect(stampIn(ts, "Europe/London")).toBe("2026-11-30 22:19 Europe/London, UTC+00:00");
+    expect(stampIn(ts, "Europe/London")).toBe("Mon 2026-11-30 22:19 Europe/London, UTC+00:00");
   });
 
   it("falls back to UTC for a zone the runtime does not know", () => {
-    expect(stampIn(ts, "Mars/Olympus")).toBe("2026-11-30 22:19 UTC");
+    expect(stampIn(ts, "Mars/Olympus")).toBe("Mon 2026-11-30 22:19 UTC");
   });
 });
 
