@@ -1,7 +1,7 @@
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { HyperFormula } from "hyperformula";
-import { runTool, toolsFor, type ToolContext } from "../src/capabilities";
+import { LISTS_INSTRUCTIONS, runTool, toolsFor, type ToolContext } from "../src/capabilities";
 import { DEFAULT_CONFIG, type Config, type ListSummary, type UserLists } from "../src/registry";
 import { FORMULA_FUNCTIONS } from "../src/registry/sheet";
 import { USER_LISTS_MIGRATIONS } from "../src/registry/user-lists";
@@ -59,7 +59,7 @@ describe("a sheet, end to end", () => {
   it("works out profit and total_profit exactly", async () => {
     const lists = listsOf();
     await salesSheet(lists);
-    const added = await lists.addRows(
+    const { rows: added } = await lists.addRows(
       "sales",
       [
         { date: "2026-11-23", product: "diary", qty: 3, price: 150, courier: 60, commission: 15 },
@@ -134,6 +134,22 @@ describe("a sheet, end to end", () => {
         set: [{ name: "total", formula: "SUM(profit)" }],
       })
     ).toContain("total = SUM(profit) → 390");
+    // Every row write ends with the summaries as they now stand, for the model to quote
+    // instead of adding up a running total itself.
+    const returned = await run("add_rows", {
+      name: "Sales",
+      rows: [
+        { date: "2026-11-24", product: "diary", qty: 1, price: 150, courier: 60, returned: true },
+      ],
+    });
+    expect(returned).toMatch(/profit=-60\nSummaries now: total = 330$/);
+    const returnId = Number(returned.match(/#(\d+) /)![1]);
+    expect(
+      await run("update_rows", { name: "Sales", rows: [{ id: returnId, values: { courier: 50 } }] })
+    ).toMatch(/profit=-50\nSummaries now: total = 340$/);
+    expect(await run("remove_rows", { name: "Sales", ids: [returnId] })).toBe(
+      "Removed 1 row.\nSummaries now: total = 390"
+    );
     expect(
       await run("query_sheet", { name: "Sales", aggregates: [{ fn: "sum", column: "profit" }] })
     ).toBe("Over 1 rows: sum(profit) = 390");
@@ -185,7 +201,9 @@ describe("what a sheet refuses", () => {
     expect((await lists.readSheet("Stock", {}, SHEET)).total).toBe(0);
 
     // Accepted spellings are stored in their one form.
-    const [row] = await lists.addRows(
+    const {
+      rows: [row],
+    } = await lists.addRows(
       "Stock",
       [{ ITEM: " pen ", count: "12", ok: "yes", size: "m", seen: "2026-11-28" }],
       SHEET
@@ -447,7 +465,7 @@ describe("evaluated values", () => {
       ],
       SHEET
     );
-    const rows = await lists.addRows(
+    const { rows } = await lists.addRows(
       "E",
       [
         { total: 10, count: 4 },
@@ -488,7 +506,9 @@ describe("evaluated values", () => {
       ],
       SHEET
     );
-    const [row] = await lists.addRows("D", [{ note: "=1+1", day: "2026-11-28" }], SHEET);
+    const {
+      rows: [row],
+    } = await lists.addRows("D", [{ note: "=1+1", day: "2026-11-28" }], SHEET);
     expect(row.values).toEqual({ note: "=1+1", day: "2026-11-28", due: "2026-12-05", month_n: 11 });
     const [s] = await lists.setSummaries(
       "D",
@@ -704,10 +724,27 @@ describe("the sheet tools", () => {
     );
   });
 
+  it("tell the model a return is a new row and never to add up figures itself", () => {
+    expect(LISTS_INSTRUCTIONS).toContain(
+      "A return, refund or anything else that happens later is a new row"
+    );
+    expect(LISTS_INSTRUCTIONS).toContain("never add a running total");
+    const update = toolsFor({
+      ...SHIPPED.config_defaults,
+      ...DEFAULT_CONFIG,
+      cap_user_lists: 1,
+    } as Config).find((t) => t.name === "update_rows")!;
+    expect(update.description).toContain(
+      "a return, refund or later payment is a new row with add_rows"
+    );
+  });
+
   it("update and remove rows by id, all or none", async () => {
     const lists = listsOf();
     await salesSheet(lists);
-    const [a, b] = await lists.addRows(
+    const {
+      rows: [a, b],
+    } = await lists.addRows(
       "Sales",
       [
         { date: "2026-11-01", product: "pen", qty: 1, price: 10 },
@@ -715,11 +752,10 @@ describe("the sheet tools", () => {
       ],
       SHEET
     );
-    const [changed] = await lists.updateRows(
-      "Sales",
-      [{ id: a.id, values: { qty: 4, courier: 5 } }],
-      SHEET
-    );
+    const {
+      rows: [changed],
+      summaries,
+    } = await lists.updateRows("Sales", [{ id: a.id, values: { qty: 4, courier: 5 } }], SHEET);
     expect(changed.values).toMatchObject({ product: "pen", qty: 4, courier: 5, profit: 35 });
     await refused(
       lists,
@@ -745,7 +781,8 @@ describe("the sheet tools", () => {
       "profit is computed"
     );
     expect((await lists.readSheet("Sales", {}, SHEET)).rows[0].values.qty).toBe(4);
-    expect(await lists.removeRows("Sales", [b.id, 999_999])).toBe(1);
+    expect(summaries).toEqual([]);
+    expect(await lists.removeRows("Sales", [b.id, 999_999])).toEqual({ removed: 1, summaries: [] });
   });
 
   it("renames, removes and rewrites formulas in one checked batch", async () => {

@@ -78,6 +78,12 @@ export type ColumnChange =
   | { op: "set_formula"; column: string; formula: string }
   | { op: "clear_formula"; column: string };
 
+/** A summary with its value as the sheet now stands. */
+export type SummaryValue = { name: string; formula: string; value: Cell };
+
+/** What a row write returns: the rows written, and the summaries after it. */
+export type SheetWrite = { rows: SheetRow[]; summaries: SummaryValue[] };
+
 /** A page of a sheet, as read_sheet returns it. */
 export type SheetPage = {
   name: string;
@@ -211,6 +217,26 @@ export class UserLists extends DurableObject {
 
   private evaluated(sheet: LoadedSheet) {
     return evaluate(sheet.columns, sheet.summaries, this.storedRows(sheet.list.id));
+  }
+
+  /**
+   * After a row write: the rows written, with their computed values, and every summary
+   * as it now stands, from one evaluation. The summaries give the model a total to quote
+   * instead of one it adds up itself.
+   */
+  private written(sheet: LoadedSheet, ids: Set<number>): SheetWrite {
+    const { rows, summaries } = this.evaluated(sheet);
+    return {
+      rows: rows.filter((r) => ids.has(r.id)),
+      summaries: sheet.summaries.map((s) => ({ ...s, value: summaries[s.name] ?? null })),
+    };
+  }
+
+  /** Every summary's current value; none evaluated when the sheet has none. */
+  private summaryValues(sheet: LoadedSheet): SummaryValue[] {
+    if (sheet.summaries.length === 0) return [];
+    const { summaries } = this.evaluated(sheet);
+    return sheet.summaries.map((s) => ({ ...s, value: summaries[s.name] ?? null }));
   }
 
   private touch(id: number) {
@@ -598,8 +624,8 @@ export class UserLists extends DurableObject {
     return { problems, data };
   }
 
-  /** Add rows, all or none; returns them with their computed values. */
-  addRows(name: string, rows: Record<string, unknown>[], limits: SheetLimits): SheetRow[] {
+  /** Add rows, all or none; returns them with their computed values, and the summaries after. */
+  addRows(name: string, rows: Record<string, unknown>[], limits: SheetLimits): SheetWrite {
     this.ensureSchema();
     const sheet = this.findSheet(name);
     if (!Array.isArray(rows) || rows.length === 0) throw new Error("no rows given");
@@ -635,7 +661,7 @@ export class UserLists extends DurableObject {
     );
     this.touch(sheet.list.id);
     const added = new Set(ids);
-    return this.evaluated(sheet).rows.filter((r) => added.has(r.id));
+    return this.written(sheet, added);
   }
 
   /** Change values in rows by id, all or none; returns the rows as they now are. */
@@ -643,7 +669,7 @@ export class UserLists extends DurableObject {
     name: string,
     updates: { id: number; values: Record<string, unknown> }[],
     limits: SheetLimits
-  ): SheetRow[] {
+  ): SheetWrite {
     this.ensureSchema();
     const sheet = this.findSheet(name);
     if (!Array.isArray(updates) || updates.length === 0) throw new Error("no rows given");
@@ -676,11 +702,11 @@ export class UserLists extends DurableObject {
     });
     this.touch(sheet.list.id);
     const changed = new Set(updates.map((u) => Number(u.id)));
-    return this.evaluated(sheet).rows.filter((r) => changed.has(r.id));
+    return this.written(sheet, changed);
   }
 
   /** Remove rows by id; returns how many went. Ids not on the sheet are ignored. */
-  removeRows(name: string, ids: number[]): number {
+  removeRows(name: string, ids: number[]): { removed: number; summaries: SummaryValue[] } {
     this.ensureSchema();
     const sheet = this.findSheet(name);
     let removed = 0;
@@ -694,7 +720,7 @@ export class UserLists extends DurableObject {
       }
     });
     if (removed > 0) this.touch(sheet.list.id);
-    return removed;
+    return { removed, summaries: this.summaryValues(sheet) };
   }
 
   /** A page of a sheet: columns, summaries with values, and the matching rows. */
