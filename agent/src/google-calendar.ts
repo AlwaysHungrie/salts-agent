@@ -280,7 +280,7 @@ const sendUpdates = (args: Record<string, unknown>) =>
   args.notify_attendees === true ? "all" : "none";
 
 export const GOOGLE_CALENDAR_INSTRUCTIONS =
-  "You can read and change the user's Google Calendar. Use it whenever the user asks about their schedule, free time, meetings or plans, or wants something booked, moved or cancelled, even when they do not say \"calendar\". Messages are stamped in UTC, but the user's day runs in their calendar's time zone, which list_calendar_events reports: read and give times in that zone, and when booking, give start and end as local times without an offset. Before booking, check that time for clashes. To change or cancel an event, find it with list_calendar_events first and use its id. Ask the user before deleting an event, or before inviting or emailing other people, unless they already asked for exactly that.";
+  "You can read and change the user's Google Calendar. Use it whenever the user asks about their schedule, free time, meetings or plans, or wants something booked, moved or cancelled, even when they do not say \"calendar\". Messages are stamped in the user's time zone when one is set (UTC otherwise), but events run in their calendar's time zone, which list_calendar_events reports: read and give times in that zone, and when booking, give start and end as local times without an offset. Before booking, check that time for clashes. To change or cancel an event, find it with list_calendar_events first and use its id. Ask the user before deleting an event, or before inviting or emailing other people, unless they already asked for exactly that.";
 
 export const GOOGLE_CALENDAR_TOOLS: ToolSpec[] = [
   {
