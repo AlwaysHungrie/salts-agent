@@ -252,7 +252,7 @@ export class SessionAgent extends Think<Env> {
     // Off means not loaded at all: the model is told nothing about the lists.
     this.lists = enabled(this.currentConfig, "user_lists")
       ? await this.userLists()
-          .then((lists) => lists.index())
+          .then((lists) => lists.index(this.currentSettings!.lists_context_chars))
           .catch(() => [])
       : null;
     this.mcpServers = enabled(this.currentConfig, "mcp")

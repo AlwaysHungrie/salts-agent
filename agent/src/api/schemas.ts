@@ -13,6 +13,7 @@ import type {
   SessionRow,
   GoogleCalendarView,
   UserList,
+  SheetView,
 } from "../registry";
 import type { publicAttachment } from "../session/files";
 import type { StoredMessage, TranscriptPage } from "../session/types";
@@ -330,13 +331,44 @@ export const GoogleCalendarSchema = z
   .openapi("GoogleCalendarConnection");
 pin<Same<z.infer<typeof GoogleCalendarSchema>, GoogleCalendarView>>();
 
+const SheetCellSchema = z.union([z.string(), z.number(), z.boolean(), z.null()]).openapi({
+  description: 'A cell\'s value. An evaluation error is its spreadsheet string, e.g. "#DIV/0!".',
+});
+
+export const SheetViewSchema = z
+  .object({
+    columns: z.array(
+      z.object({
+        name: z.string(),
+        type: z.enum(["text", "number", "date", "bool", "choice"]),
+        required: z.boolean(),
+        options: z.array(z.string()).optional(),
+        formula: z.string().optional().openapi({
+          description: "Set on a computed column: its row-level formula over other columns.",
+        }),
+      })
+    ),
+    summaries: z.array(z.object({ name: z.string(), formula: z.string(), value: SheetCellSchema })),
+    rows: z.array(z.object({ id: z.number(), values: z.record(z.string(), SheetCellSchema) })),
+  })
+  .openapi("SheetView");
+pin<Same<z.infer<typeof SheetViewSchema>, SheetView>>();
+
 export const UserListSchema = z
   .object({
     id: z.number(),
     name: z.string(),
     description: z.string(),
+    kind: z.enum(["doc", "sheet"]).openapi({
+      description: "A doc is a list of text entries; a sheet has typed columns and formulas.",
+    }),
     updated_at: z.number(),
-    items: z.array(z.object({ id: z.number(), text: z.string() })),
+    items: z.array(z.object({ id: z.number(), text: z.string() })).openapi({
+      description: "A doc's entries; empty on a sheet.",
+    }),
+    sheet: SheetViewSchema.optional().openapi({
+      description: "A sheet's columns, summaries and rows, evaluated. Absent on a doc.",
+    }),
   })
   .openapi("UserList");
 pin<Same<z.infer<typeof UserListSchema>, UserList>>();

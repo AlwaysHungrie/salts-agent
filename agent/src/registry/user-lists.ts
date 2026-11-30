@@ -1,24 +1,95 @@
 import { DurableObject } from "cloudflare:workers";
 import { applyMigrations, type Migration } from "../schema";
+import {
+  checkDefinition,
+  cleanFormula,
+  coerce,
+  columnNamed,
+  describeColumn,
+  describeRow,
+  evaluate,
+  filterRows,
+  groupRows,
+  isError,
+  showCell,
+  type Aggregate,
+  type Cell,
+  type ColumnType,
+  type DateRange,
+  type Period,
+  type QueryResult,
+  type RowFilter,
+  type SheetColumn,
+  type SheetLimits,
+  type SheetRow,
+  type SheetSummaryDef,
+  type SheetView,
+  type StoredRow,
+} from "./sheet";
 
 /**
- * One account's lists: named, ordered lists of short entries (groceries, books to read,
- * people to call). One object per account, named by the owner's email, so every agent the
- * account owns and every session of each reads and writes the same lists.
+ * One account's lists. A list is one of two kinds: a "doc", a named, ordered list of
+ * short entries (groceries, books to read, people to call), or a "sheet", a small
+ * spreadsheet of typed columns, computed columns and named summaries (see `./sheet`).
+ * One object per account, named by the owner's email, so every agent the account owns
+ * and every session of each reads and writes the same lists.
  */
 
 export type ListItem = { id: number; text: string };
+export type ListKind = "doc" | "sheet";
 
 /** A list without its entries: what the model is shown at the start of every turn. */
 export type ListSummary = {
   id: number;
   name: string;
   description: string;
+  kind: ListKind;
+  /** Entries on a doc, rows on a sheet. */
   items: number;
   updated_at: number;
+  /**
+   * A sheet's columns, summaries with their values and latest rows, as prompt lines.
+   * Only while the index's character budget lasts; past it, the name and count do.
+   */
+  detail?: string;
 };
 
-export type UserList = Omit<ListSummary, "items"> & { items: ListItem[] };
+/** A list with its contents: a doc's entries, or a sheet evaluated (its `items` empty). */
+export type UserList = Omit<ListSummary, "items" | "detail"> & {
+  items: ListItem[];
+  sheet?: SheetView;
+};
+
+/** A column as the model defines it. */
+export type ColumnSpec = {
+  name: string;
+  type: ColumnType;
+  required?: boolean;
+  options?: string[];
+  formula?: string;
+};
+
+/** One change to a sheet's columns, applied in order with the rest of its batch. */
+export type ColumnChange =
+  | ({ op: "add" } & ColumnSpec)
+  | { op: "rename"; column: string; to: string }
+  | { op: "retype"; column: string; type?: ColumnType; required?: boolean; options?: string[] }
+  | { op: "remove"; column: string }
+  | { op: "set_formula"; column: string; formula: string }
+  | { op: "clear_formula"; column: string };
+
+/** A page of a sheet, as read_sheet returns it. */
+export type SheetPage = {
+  name: string;
+  description: string;
+  columns: SheetColumn[];
+  summaries: { name: string; formula: string; value: Cell }[];
+  rows: SheetRow[];
+  /** Rows on the sheet, rows matching the filter, and where this page starts. */
+  total: number;
+  matched: number;
+  offset: number;
+};
 
 /** The ceilings a write is checked against, from the deployment settings. */
 export type ListLimits = { lists: number; items: number; chars: number };
@@ -47,7 +118,36 @@ export const USER_LISTS_MIGRATIONS: readonly Migration[] = [
       sql.exec(`CREATE INDEX IF NOT EXISTS list_items_list ON list_items (list_id, id)`);
     },
   },
+  {
+    // Every list made before this is a doc of entries, and stays one.
+    name: "sheets",
+    up: (sql) => {
+      sql.exec(`ALTER TABLE lists ADD COLUMN kind TEXT NOT NULL DEFAULT 'doc'`);
+      sql.exec(`ALTER TABLE lists ADD COLUMN columns TEXT NOT NULL DEFAULT '[]'`);
+      sql.exec(`ALTER TABLE lists ADD COLUMN summaries TEXT NOT NULL DEFAULT '[]'`);
+      sql.exec(
+        `CREATE TABLE IF NOT EXISTS sheet_rows (
+           id INTEGER PRIMARY KEY AUTOINCREMENT,
+           list_id INTEGER NOT NULL,
+           data TEXT NOT NULL,
+           created_at INTEGER NOT NULL
+         )`
+      );
+      sql.exec(`CREATE INDEX IF NOT EXISTS sheet_rows_list ON sheet_rows (list_id, id)`);
+    },
+  },
 ];
+
+type ListRow = Omit<ListSummary, "items" | "detail"> & { columns: string; summaries: string };
+
+/** A sheet as loaded for one call: its definition and stored rows. */
+type LoadedSheet = {
+  list: ListRow;
+  columns: SheetColumn[];
+  summaries: SheetSummaryDef[];
+};
+
+const lower = (s: string) => s.toLowerCase();
 
 /** A list name as stored: one line, trimmed. Names are matched without regard to case. */
 export function listName(name: string): string {
@@ -67,13 +167,50 @@ export class UserLists extends DurableObject {
     return this.ctx.storage.sql.exec(query, ...(bindings as never[])).toArray() as T[];
   }
 
-  private find(name: string): Omit<ListSummary, "items"> {
-    const row = this.rows<Omit<ListSummary, "items">>(
-      `SELECT id, name, description, updated_at FROM lists WHERE name = ? LIMIT 1`,
+  private findAny(name: string): ListRow {
+    const row = this.rows<ListRow>(
+      `SELECT id, name, description, kind, updated_at, columns, summaries
+       FROM lists WHERE name = ? LIMIT 1`,
       listName(name)
     )[0];
     if (!row) throw new Error(`there is no list called "${listName(name)}"`);
     return row;
+  }
+
+  /** A doc by name; a sheet of that name is refused with the tools that fit it. */
+  private find(name: string): Omit<ListSummary, "items" | "detail"> {
+    const { columns: _c, summaries: _s, ...row } = this.findAny(name);
+    if (row.kind === "sheet") {
+      throw new Error(
+        `"${row.name}" is a sheet, not a list of entries; use read_sheet, add_rows, update_rows or remove_rows`
+      );
+    }
+    return row;
+  }
+
+  private findSheet(name: string): LoadedSheet {
+    const list = this.findAny(name);
+    if (list.kind !== "sheet") {
+      throw new Error(
+        `"${list.name}" is a list of entries, not a sheet; use read_list, add_to_list, edit_list_item or remove_from_list`
+      );
+    }
+    return {
+      list,
+      columns: JSON.parse(list.columns) as SheetColumn[],
+      summaries: JSON.parse(list.summaries) as SheetSummaryDef[],
+    };
+  }
+
+  private storedRows(listId: number): StoredRow[] {
+    return this.rows<{ id: number; data: string }>(
+      `SELECT id, data FROM sheet_rows WHERE list_id = ? ORDER BY id`,
+      listId
+    ).map((r) => ({ id: r.id, data: JSON.parse(r.data) as Record<string, Cell> }));
+  }
+
+  private evaluated(sheet: LoadedSheet) {
+    return evaluate(sheet.columns, sheet.summaries, this.storedRows(sheet.list.id));
   }
 
   private touch(id: number) {
@@ -84,22 +221,51 @@ export class UserLists extends DurableObject {
     return this.rows<ListItem>(`SELECT id, text FROM list_items WHERE list_id = ? ORDER BY id`, id);
   }
 
-  /** Every list with how many entries it holds, most recently changed first. */
-  index(): ListSummary[] {
+  /**
+   * Every list with how many entries (or rows) it holds, most recently changed first.
+   * Given a character budget, sheets carry their `detail` while it lasts: evaluating a
+   * sheet is the cost, so the ones past the budget are not evaluated at all.
+   */
+  index(contextChars = 0): ListSummary[] {
     this.ensureSchema();
-    return this.rows<ListSummary>(
-      `SELECT l.id, l.name, l.description, l.updated_at,
-              (SELECT COUNT(*) FROM list_items i WHERE i.list_id = l.id) AS items
+    const lists = this.rows<ListSummary & { columns: string; summaries: string }>(
+      `SELECT l.id, l.name, l.description, l.kind, l.updated_at, l.columns, l.summaries,
+              CASE l.kind
+                WHEN 'sheet' THEN (SELECT COUNT(*) FROM sheet_rows r WHERE r.list_id = l.id)
+                ELSE (SELECT COUNT(*) FROM list_items i WHERE i.list_id = l.id)
+              END AS items
        FROM lists l ORDER BY l.updated_at DESC, l.id DESC`
     );
+    let budget = contextChars;
+    return lists.map(({ columns, summaries, ...list }) => {
+      if (list.kind !== "sheet" || budget <= 0) return list;
+      const sheet: LoadedSheet = {
+        list: { ...list, columns, summaries },
+        columns: JSON.parse(columns) as SheetColumn[],
+        summaries: JSON.parse(summaries) as SheetSummaryDef[],
+      };
+      const detail = sheetDetail(sheet, this.evaluated(sheet));
+      budget -= detail.length;
+      return budget >= 0 ? { ...list, detail } : list;
+    });
   }
 
-  /** Every list with its entries, for the files view. */
+  /** Every list with its entries, or a sheet evaluated, for the files view. */
   all(): UserList[] {
-    return this.index().map(({ items: _count, ...list }) => ({
-      ...list,
-      items: this.itemsOf(list.id),
-    }));
+    return this.index().map(({ items: _count, detail: _d, ...list }) => {
+      if (list.kind !== "sheet") return { ...list, items: this.itemsOf(list.id) };
+      const sheet = this.findSheet(list.name);
+      const { rows, summaries } = this.evaluated(sheet);
+      return {
+        ...list,
+        items: [],
+        sheet: {
+          columns: sheet.columns.map(({ id: _id, ...c }) => c),
+          summaries: sheet.summaries.map((s) => ({ ...s, value: summaries[s.name] ?? null })),
+          rows,
+        },
+      };
+    });
   }
 
   read(name: string): UserList {
@@ -108,8 +274,27 @@ export class UserLists extends DurableObject {
     return { ...list, items: this.itemsOf(list.id) };
   }
 
-  create(name: string, description: string, limits: ListLimits): ListSummary {
+  /**
+   * Create a list. A sheet is created with its columns, checked like any later change
+   * to them; a doc ignores `columns`.
+   */
+  create(
+    name: string,
+    description: string,
+    limits: ListLimits,
+    kind: ListKind = "doc",
+    columns: ColumnSpec[] = [],
+    sheetLimits?: SheetLimits
+  ): ListSummary {
     this.ensureSchema();
+    if (kind !== "doc" && kind !== "sheet")
+      throw new Error(`kind is "doc" or "sheet", not "${kind}"`);
+    let defined: SheetColumn[] = [];
+    if (kind === "sheet") {
+      if (!sheetLimits) throw new Error("sheet limits are missing");
+      defined = (Array.isArray(columns) ? columns : []).map((c, i) => columnFrom(c, i + 1));
+      checkDefinition(defined, [], sheetLimits);
+    }
     const clean = listName(name);
     if (!clean) throw new Error("a list needs a name");
     const taken = this.rows(`SELECT id FROM lists WHERE name = ? LIMIT 1`, clean)[0];
@@ -121,14 +306,16 @@ export class UserLists extends DurableObject {
     const now = Date.now();
     const desc = description.trim().slice(0, limits.chars);
     const { id } = this.rows<{ id: number }>(
-      `INSERT INTO lists (name, description, created_at, updated_at) VALUES (?, ?, ?, ?)
-       RETURNING id`,
+      `INSERT INTO lists (name, description, kind, columns, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?) RETURNING id`,
       clean,
       desc,
+      kind,
+      JSON.stringify(defined),
       now,
       now
     )[0];
-    return { id, name: clean, description: desc, items: 0, updated_at: now };
+    return { id, name: clean, description: desc, kind, items: 0, updated_at: now };
   }
 
   /** Append entries in order. All or none: a batch that would pass the limit adds nothing. */
@@ -202,15 +389,357 @@ export class UserLists extends DurableObject {
     return removed;
   }
 
-  /** Delete a list and every entry on it; returns its name as stored. */
+  /** Delete a list and every entry or row on it; returns its name as stored. */
   drop(name: string): string {
     this.ensureSchema();
-    const list = this.find(name);
+    const list = this.findAny(name);
     this.ctx.storage.transactionSync(() => {
       this.ctx.storage.sql.exec(`DELETE FROM list_items WHERE list_id = ?`, list.id);
+      this.ctx.storage.sql.exec(`DELETE FROM sheet_rows WHERE list_id = ?`, list.id);
       this.ctx.storage.sql.exec(`DELETE FROM lists WHERE id = ?`, list.id);
     });
     return list.name;
+  }
+
+  // ------------------------------------------------------------ sheets
+
+  /**
+   * Apply a batch of column changes in order, then check the result whole: the
+   * definition, every existing row against it, and every formula evaluated. All or
+   * none. Returns the columns and each computed column's value in the latest row.
+   */
+  defineColumns(
+    name: string,
+    changes: ColumnChange[],
+    limits: SheetLimits
+  ): { columns: SheetColumn[]; samples: Record<string, Cell>; errors: Record<string, number> } {
+    this.ensureSchema();
+    const sheet = this.findSheet(name);
+    if (!Array.isArray(changes) || changes.length === 0) throw new Error("no column changes given");
+    const columns = sheet.columns.map((c) => ({ ...c }));
+    let nextId = Math.max(0, ...columns.map((c) => c.id)) + 1;
+    const stored = this.storedRows(sheet.list.id);
+    const hasValues = (c: SheetColumn) =>
+      stored.filter((r) => r.data[String(c.id)] !== null && r.data[String(c.id)] !== undefined)
+        .length;
+    const at = (column: string) => columns.indexOf(columnNamed(columns, String(column ?? "")));
+    changes.forEach((change, i) => {
+      const step = `change ${i + 1} (${change?.op})`;
+      try {
+        switch (change.op) {
+          case "add":
+            columns.push(columnFrom(change, nextId++));
+            break;
+          case "rename":
+            columns[at(change.column)].name = String(change.to ?? "").trim();
+            break;
+          case "retype": {
+            const c = columns[at(change.column)];
+            if (c.formula !== undefined && change.required)
+              throw new Error("a computed column cannot be required");
+            if (change.type !== undefined) c.type = change.type;
+            if (change.required !== undefined) c.required = Boolean(change.required);
+            if (change.options !== undefined) c.options = cleanOptions(change.options);
+            if (c.type !== "choice") delete c.options;
+            break;
+          }
+          case "remove":
+            columns.splice(at(change.column), 1);
+            break;
+          case "set_formula": {
+            const c = columns[at(change.column)];
+            const filled = c.formula === undefined ? hasValues(c) : 0;
+            if (filled > 0) {
+              throw new Error(
+                `${c.name} holds values in ${filled} rows; add a new computed column instead of replacing them`
+              );
+            }
+            c.formula = cleanFormula(String(change.formula ?? ""));
+            c.required = false;
+            break;
+          }
+          case "clear_formula":
+            delete columns[at(change.column)].formula;
+            break;
+          default:
+            throw new Error(`op is one of add, rename, retype, remove, set_formula, clear_formula`);
+        }
+      } catch (err) {
+        throw new Error(`${step}: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    });
+    checkDefinition(columns, sheet.summaries, limits);
+
+    // Every existing row against the new definition, before anything is written.
+    const problems: string[] = [];
+    const rewritten = stored.map((row) => {
+      const data: Record<string, Cell> = {};
+      for (const c of columns) {
+        if (c.formula !== undefined) continue;
+        const was = row.data[String(c.id)] ?? null;
+        const got = coerce(c, was, limits.cell_chars);
+        if ("error" in got) problems.push(`row #${row.id}: ${got.error}`);
+        else data[String(c.id)] = got.value;
+      }
+      return { id: row.id, data };
+    });
+    if (problems.length) {
+      throw new Error(
+        `existing rows do not fit the new columns, so nothing was changed. Fix or remove these rows first (or make the column not required):\n${problems.slice(0, 8).join("\n")}${problems.length > 8 ? `\n…and ${problems.length - 8} more` : ""}`
+      );
+    }
+    const result = evaluate(columns, sheet.summaries, rewritten);
+    this.ctx.storage.transactionSync(() => {
+      for (const row of rewritten) {
+        this.ctx.storage.sql.exec(
+          `UPDATE sheet_rows SET data = ? WHERE id = ?`,
+          JSON.stringify(row.data),
+          row.id
+        );
+      }
+      this.ctx.storage.sql.exec(
+        `UPDATE lists SET columns = ? WHERE id = ?`,
+        JSON.stringify(columns),
+        sheet.list.id
+      );
+    });
+    this.touch(sheet.list.id);
+    const last = result.rows[result.rows.length - 1];
+    const samples: Record<string, Cell> = {};
+    const errors: Record<string, number> = {};
+    for (const c of columns.filter((c) => c.formula !== undefined)) {
+      if (last) samples[c.name] = last.values[c.name] ?? null;
+      errors[c.name] = result.rows.filter((r) => isError(r.values[c.name] ?? null)).length;
+    }
+    return { columns, samples, errors };
+  }
+
+  /**
+   * Add, change or remove named summaries, checked and evaluated together. All or none.
+   * Returns every summary with its current value.
+   */
+  setSummaries(
+    name: string,
+    set: SheetSummaryDef[],
+    remove: string[],
+    limits: SheetLimits
+  ): { name: string; formula: string; value: Cell }[] {
+    this.ensureSchema();
+    const sheet = this.findSheet(name);
+    const summaries = sheet.summaries.map((s) => ({ ...s }));
+    for (const gone of remove ?? []) {
+      const i = summaries.findIndex((s) => lower(s.name) === lower(String(gone).trim()));
+      if (i < 0) {
+        throw new Error(
+          `there is no summary "${gone}"; the summaries are: ${summaries.map((s) => s.name).join(", ") || "none"}`
+        );
+      }
+      summaries.splice(i, 1);
+    }
+    for (const s of set ?? []) {
+      const clean = {
+        name: String(s?.name ?? "").trim(),
+        formula: cleanFormula(String(s?.formula ?? "")),
+      };
+      const i = summaries.findIndex((x) => lower(x.name) === lower(clean.name));
+      if (i >= 0) summaries[i] = clean;
+      else summaries.push(clean);
+    }
+    checkDefinition(sheet.columns, summaries, limits);
+    const { summaries: values } = evaluate(
+      sheet.columns,
+      summaries,
+      this.storedRows(sheet.list.id)
+    );
+    this.ctx.storage.sql.exec(
+      `UPDATE lists SET summaries = ? WHERE id = ?`,
+      JSON.stringify(summaries),
+      sheet.list.id
+    );
+    this.touch(sheet.list.id);
+    return summaries.map((s) => ({ ...s, value: values[s.name] ?? null }));
+  }
+
+  /** Check rows keyed by column name; every problem, or the data by column id. */
+  private checkRows(
+    columns: SheetColumn[],
+    rows: { label: string; values: Record<string, unknown>; base?: Record<string, Cell> }[],
+    limits: SheetLimits
+  ): { problems: string[]; data: Record<string, Cell>[] } {
+    const problems: string[] = [];
+    const inputs = columns.filter((c) => c.formula === undefined);
+    const data = rows.map(({ label, values, base }) => {
+      const out: Record<string, Cell> = { ...(base ?? {}) };
+      if (typeof values !== "object" || values === null || Array.isArray(values)) {
+        problems.push(`${label}: give an object of column name → value`);
+        return out;
+      }
+      const given = new Map<number, unknown>();
+      for (const [key, value] of Object.entries(values)) {
+        const c = columns.find((col) => lower(col.name) === lower(key.trim()));
+        if (!c) {
+          problems.push(
+            `${label}: there is no column "${key}"; the columns you can set are: ${inputs.map((i) => i.name).join(", ")}`
+          );
+        } else if (c.formula !== undefined) {
+          problems.push(
+            `${label}: ${c.name} is computed (= ${c.formula}) and cannot be set; set the columns it is worked out from`
+          );
+        } else given.set(c.id, value);
+      }
+      for (const c of inputs) {
+        if (!given.has(c.id) && base) continue; // an update leaves other columns as they are
+        const got = coerce(c, given.get(c.id), limits.cell_chars);
+        if ("error" in got) problems.push(`${label}: ${got.error}`);
+        else out[String(c.id)] = got.value;
+      }
+      return out;
+    });
+    return { problems, data };
+  }
+
+  /** Add rows, all or none; returns them with their computed values. */
+  addRows(name: string, rows: Record<string, unknown>[], limits: SheetLimits): SheetRow[] {
+    this.ensureSchema();
+    const sheet = this.findSheet(name);
+    if (!Array.isArray(rows) || rows.length === 0) throw new Error("no rows given");
+    const count = this.rows<{ n: number }>(
+      `SELECT COUNT(*) AS n FROM sheet_rows WHERE list_id = ?`,
+      sheet.list.id
+    )[0].n;
+    if (count + rows.length > limits.rows) {
+      throw new Error(
+        `"${sheet.list.name}" would pass the ${limits.rows} row limit (it holds ${count}); nothing was added`
+      );
+    }
+    const { problems, data } = this.checkRows(
+      sheet.columns,
+      rows.map((values, i) => ({ label: `row ${i + 1}`, values })),
+      limits
+    );
+    if (problems.length)
+      throw new Error(
+        `nothing was added:\n${problems.slice(0, 8).join("\n")}${problems.length > 8 ? `\n…and ${problems.length - 8} more` : ""}`
+      );
+    const now = Date.now();
+    const ids = this.ctx.storage.transactionSync(() =>
+      data.map(
+        (d) =>
+          this.rows<{ id: number }>(
+            `INSERT INTO sheet_rows (list_id, data, created_at) VALUES (?, ?, ?) RETURNING id`,
+            sheet.list.id,
+            JSON.stringify(d),
+            now
+          )[0].id
+      )
+    );
+    this.touch(sheet.list.id);
+    const added = new Set(ids);
+    return this.evaluated(sheet).rows.filter((r) => added.has(r.id));
+  }
+
+  /** Change values in rows by id, all or none; returns the rows as they now are. */
+  updateRows(
+    name: string,
+    updates: { id: number; values: Record<string, unknown> }[],
+    limits: SheetLimits
+  ): SheetRow[] {
+    this.ensureSchema();
+    const sheet = this.findSheet(name);
+    if (!Array.isArray(updates) || updates.length === 0) throw new Error("no rows given");
+    const stored = new Map(this.storedRows(sheet.list.id).map((r) => [r.id, r]));
+    const missing = updates.filter((u) => !stored.has(Number(u?.id))).map((u) => `#${u?.id}`);
+    if (missing.length) {
+      throw new Error(
+        `"${sheet.list.name}" has no row ${missing.join(", ")}; read it again for the current ids. Nothing was changed`
+      );
+    }
+    const { problems, data } = this.checkRows(
+      sheet.columns,
+      updates.map((u) => ({
+        label: `row #${u.id}`,
+        values: u.values,
+        base: stored.get(Number(u.id))!.data,
+      })),
+      limits
+    );
+    if (problems.length)
+      throw new Error(`nothing was changed:\n${problems.slice(0, 8).join("\n")}`);
+    this.ctx.storage.transactionSync(() => {
+      updates.forEach((u, i) =>
+        this.ctx.storage.sql.exec(
+          `UPDATE sheet_rows SET data = ? WHERE id = ?`,
+          JSON.stringify(data[i]),
+          Number(u.id)
+        )
+      );
+    });
+    this.touch(sheet.list.id);
+    const changed = new Set(updates.map((u) => Number(u.id)));
+    return this.evaluated(sheet).rows.filter((r) => changed.has(r.id));
+  }
+
+  /** Remove rows by id; returns how many went. Ids not on the sheet are ignored. */
+  removeRows(name: string, ids: number[]): number {
+    this.ensureSchema();
+    const sheet = this.findSheet(name);
+    let removed = 0;
+    this.ctx.storage.transactionSync(() => {
+      for (const id of ids) {
+        removed += this.rows(
+          `DELETE FROM sheet_rows WHERE id = ? AND list_id = ? RETURNING id`,
+          id,
+          sheet.list.id
+        ).length;
+      }
+    });
+    if (removed > 0) this.touch(sheet.list.id);
+    return removed;
+  }
+
+  /** A page of a sheet: columns, summaries with values, and the matching rows. */
+  readSheet(
+    name: string,
+    options: { offset?: number; limit?: number; filter?: RowFilter; range?: DateRange },
+    limits: SheetLimits
+  ): SheetPage {
+    this.ensureSchema();
+    const sheet = this.findSheet(name);
+    const { rows, summaries } = this.evaluated(sheet);
+    const matched = filterRows(sheet.columns, rows, options.filter, options.range);
+    const offset = Math.max(0, Math.floor(Number(options.offset) || 0));
+    const limit = Math.min(
+      limits.page_rows,
+      Math.max(1, Math.floor(Number(options.limit) || limits.page_rows))
+    );
+    return {
+      name: sheet.list.name,
+      description: sheet.list.description,
+      columns: sheet.columns,
+      summaries: sheet.summaries.map((s) => ({ ...s, value: summaries[s.name] ?? null })),
+      rows: matched.slice(offset, offset + limit),
+      total: rows.length,
+      matched: matched.length,
+      offset,
+    };
+  }
+
+  /** Group the (filtered) rows by one column and aggregate others. */
+  querySheet(
+    name: string,
+    query: {
+      group_by?: string;
+      period?: Period;
+      aggregates: Aggregate[];
+      filter?: RowFilter;
+      range?: DateRange;
+    }
+  ): QueryResult {
+    this.ensureSchema();
+    const sheet = this.findSheet(name);
+    const { rows } = this.evaluated(sheet);
+    const matched = filterRows(sheet.columns, rows, query.filter, query.range);
+    return groupRows(sheet.columns, matched, query.group_by, query.aggregates ?? [], query.period);
   }
 
   /** Drop every list: the account was deactivated. */
@@ -218,4 +747,46 @@ export class UserLists extends DurableObject {
     await this.ctx.storage.deleteAll();
     this.ready = false;
   }
+}
+
+function cleanOptions(options: unknown): string[] {
+  return Array.isArray(options) ? options.map((o) => String(o).trim()) : [];
+}
+
+/** A column spec from the model made into a stored column. */
+function columnFrom(spec: ColumnSpec, id: number): SheetColumn {
+  const column: SheetColumn = {
+    id,
+    name: String(spec?.name ?? "").trim(),
+    type: spec?.type,
+    required: Boolean(spec?.required),
+  };
+  if (spec?.type === "choice" || spec?.options !== undefined)
+    column.options = cleanOptions(spec?.options);
+  if (spec?.formula !== undefined && spec.formula !== null && String(spec.formula).trim() !== "") {
+    column.formula = cleanFormula(String(spec.formula));
+  }
+  return column;
+}
+
+/** How many of a sheet's latest rows the per-turn index shows. */
+const INDEX_ROWS = 3;
+
+/** A sheet's lines in the per-turn index: columns, summaries with values, latest rows. */
+function sheetDetail(sheet: LoadedSheet, result: ReturnType<typeof evaluate>): string {
+  const { list, columns, summaries } = sheet;
+  const n = result.rows.length;
+  const lines = [
+    `- ${list.name} (sheet, ${n} ${n === 1 ? "row" : "rows"})${list.description ? `: ${list.description}` : ""}`,
+    `  columns: ${columns.map(describeColumn).join(", ")}`,
+  ];
+  if (summaries.length) {
+    lines.push(
+      `  summaries: ${summaries.map((s) => `${s.name} = ${s.formula} → ${showCell(result.summaries[s.name] ?? null)}`).join("; ")}`
+    );
+  }
+  if (n) {
+    lines.push(`  latest rows: ${result.rows.slice(-INDEX_ROWS).map(describeRow).join(" | ")}`);
+  }
+  return lines.join("\n");
 }

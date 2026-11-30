@@ -13,7 +13,7 @@ import {
   toolsFor,
 } from "../capabilities";
 import { qualifiedName } from "../mcp";
-import type { Config } from "../registry";
+import type { Config, ListSummary } from "../registry";
 import { base64ToBytes } from "../util/bytes";
 import {
   attachmentsOf,
@@ -45,6 +45,39 @@ import { NO_TRAIN } from "../openrouter";
 export const SUMMARY_PREAMBLE =
   "[Summary of the earlier part of this conversation, which was compacted to save context. The messages it covers are no longer shown.]";
 
+/**
+ * The user's lists as the model sees them each turn, within `budget` characters. A doc
+ * is its name and entry count; a sheet adds its columns, summaries with values and
+ * latest rows while the budget lasts, then falls back to its name and row count.
+ * Entries and older rows are read on demand, so a long list costs nothing until needed.
+ */
+export function listsIndex(lists: ListSummary[], budget: number): string {
+  if (lists.length === 0) return "Your user's lists: none yet.";
+  const head = "Your user's lists:";
+  const tail = (left: number) => `…and ${left} more; ask read_list or read_sheet by name.`;
+  let used = head.length;
+  const lines: string[] = [];
+  for (const l of lists) {
+    const about = l.description ? `: ${l.description}` : "";
+    const short =
+      l.kind === "sheet"
+        ? `- ${l.name} (sheet, ${l.items} ${l.items === 1 ? "row" : "rows"})${about} — use read_sheet`
+        : `- ${l.name} (${l.items} ${l.items === 1 ? "entry" : "entries"})${about}`;
+    const line = l.detail && used + l.detail.length + 1 <= budget ? l.detail : short;
+    if (used + line.length + 1 > budget) break;
+    lines.push(line);
+    used += line.length + 1;
+  }
+  if (lines.length < lists.length) {
+    // Room for the closing line, dropping shown lists until it fits.
+    while (lines.length > 0 && used + tail(lists.length - lines.length).length + 1 > budget) {
+      used -= lines.pop()!.length + 1;
+    }
+    lines.push(tail(lists.length - lines.length));
+  }
+  return `${head}\n${lines.join("\n")}`;
+}
+
 export function systemPrompt(host: SessionHost): string {
   // The deployment's line first. Blank is the owner choosing to say nothing.
   const deployment = host.settings().system_prompt.trim();
@@ -73,21 +106,7 @@ export function systemPrompt(host: SessionHost): string {
     );
   }
   const lists = host.lists();
-  if (lists) {
-    // Names only: entries are read on demand, so a long list costs nothing until needed.
-    parts.push(
-      lists.length === 0
-        ? "Your user's lists: none yet."
-        : `Your user's lists:\n${lists
-            .map(
-              (l) =>
-                `- ${l.name} (${l.items} ${l.items === 1 ? "entry" : "entries"})${
-                  l.description ? `: ${l.description}` : ""
-                }`
-            )
-            .join("\n")}`
-    );
-  }
+  if (lists) parts.push(listsIndex(lists, host.settings().lists_context_chars));
   const ready = capabilityLabels(host.config());
   if (ready.length > 0) parts.push(`Capabilities available to you: ${ready.join(", ")}.`);
   parts.push(...capabilityInstructions(host.config()));
