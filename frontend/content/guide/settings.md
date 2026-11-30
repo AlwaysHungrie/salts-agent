@@ -35,7 +35,7 @@ Instructions your agent reads before every reply. Use them to tell it how you wa
 
 ## Time zone
 
-Where you are, so your agent knows today's date and the time for you. It matters whenever you say "today", "this week" or "tomorrow at 9", and when your agent dates something it writes down, such as a sale in a sheet. The first time you open **Settings**, it is set to your browser's time zone. If you message your agent from somewhere else, change it here.
+Where you are, so your agent knows today's date and the time for you. It matters whenever you say "today", "this week" or "tomorrow at 9", and when your agent dates something it writes down, such as a sale in a sheet. The first time you chat with your agent on Salts, or open **Settings**, it is set to your browser's time zone. If you message your agent from somewhere else, change it here.
 
 ## Extended reasoning, Creativity, Reply length cap and Context window
 

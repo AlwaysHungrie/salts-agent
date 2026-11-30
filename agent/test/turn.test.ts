@@ -1400,7 +1400,7 @@ describe("what the agent is told it can reach", () => {
     ).json()) as { stream?: boolean; messages?: { role: string; content?: unknown }[] }[];
     const user = all.find((b) => b.stream)?.messages?.find((m) => m.role === "user");
     expect(String(user?.content)).toMatch(
-      new RegExp(`^\\[Sent \\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2} UTC\\]\\nhello ${token}$`)
+      new RegExp(`^\\[Sent \\w{3} \\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2} UTC\\]\\nhello ${token}$`)
     );
     const prompt = await systemPromptFor(token);
     expect(prompt).toContain("Each user message starts with when it was sent");
@@ -1429,8 +1429,46 @@ describe("what the agent is told it can reach", () => {
     // India is UTC+05:30 all year, so the local date is the UTC moment plus 5½ hours.
     const local = new Date(before + 5.5 * 3600_000).toISOString().slice(0, 10);
     expect(user).toMatch(
-      new RegExp(`^\\[Sent ${local} \\d{2}:\\d{2} Asia/Kolkata, UTC\\+05:30\\]\\nhello ${token}$`)
+      new RegExp(
+        `^\\[Sent \\w{3} ${local} \\d{2}:\\d{2} Asia/Kolkata, UTC\\+05:30\\]\\nhello ${token}$`
+      )
     );
+  });
+
+  it("adopts the time zone a chat sends while the agent has none, and keeps its own after", async () => {
+    const { sessionId, email, agentId } = await chatFixture();
+    const sayFrom = (zone: string, message: string) =>
+      SELF.fetch(
+        `${BASE}/agents/session-agent/${sessionId}/chat`,
+        as(email, {
+          method: "POST",
+          headers: { "x-time-zone": zone },
+          body: JSON.stringify({ message }),
+        })
+      );
+    const zone = async () =>
+      (
+        (await (await SELF.fetch(`${BASE}/api/agents/${agentId}/config`, as(email))).json()) as {
+          config: { time_zone: string };
+        }
+      ).config.time_zone;
+
+    await sayFrom("Mars/Olympus", "hello");
+    expect(await zone()).toBe("");
+
+    const token = crypto.randomUUID().slice(0, 8);
+    await sayFrom("Asia/Kolkata", `hello ${token}`);
+    expect(await zone()).toBe("Asia/Kolkata");
+    // The very message that brought the zone is stamped in it.
+    const all = (await (
+      await fetch(`https://openrouter.ai/__requests?contains=${token}`)
+    ).json()) as { stream?: boolean; messages?: { role: string; content?: unknown }[] }[];
+    expect(
+      String(all.find((b) => b.stream)?.messages?.find((m) => m.role === "user")?.content)
+    ).toContain("Asia/Kolkata, UTC+05:30]");
+
+    await sayFrom("America/New_York", "hello again");
+    expect(await zone()).toBe("Asia/Kolkata");
   });
 
   it("names a configured channel as reach, not as a capability", async () => {

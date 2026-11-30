@@ -139,7 +139,7 @@ export function systemPrompt(host: SessionHost): string {
   // Said once here rather than as today's date, which would change the prompt and break
   // the cache every day: the time travels on each message instead (see `sentAt`).
   parts.push(
-    'Each user message starts with when it was sent, in the user\'s time zone, like [Sent 2026-01-31 19:35 Asia/Kolkata, UTC+05:30] or [Sent 2026-01-31 14:05 UTC]. Use it as the current date and time: "today" is that date.'
+    'Each user message starts with when it was sent, in the user\'s time zone, like [Sent Sat 2026-01-31 19:35 Asia/Kolkata, UTC+05:30] or [Sent Sat 2026-01-31 14:05 UTC]. Use it as the current date and time: "today" is that date.'
   );
   parts.push(
     "Files the user attaches are written to the workspace under uploads/, and every message names the ones it carries. Open one with the read tool when the question is about it."
@@ -201,7 +201,7 @@ export async function modelMessages(host: SessionHost, config: Config): Promise<
 
 /**
  * When a user message was sent, from the time its turn opened, in the agent's time zone:
- * `[Sent YYYY-MM-DD HH:MM Asia/Kolkata, UTC+05:30]`, or `[Sent YYYY-MM-DD HH:MM UTC]`
+ * `[Sent Tue 2026-12-01 04:06 Asia/Kolkata, UTC+05:30]`, or `[Sent Mon 2026-11-30 22:36 UTC]`
  * with none set. Fixed per message, so earlier turns render the same and stay cached
  * (until the zone is changed). Empty for a message with no recorded time (a compaction
  * summary).
@@ -213,10 +213,14 @@ export function sentAt(host: SessionHost, messageId: string): string {
   return `[Sent ${stampIn(ts, host.config().time_zone ?? "")}]`;
 }
 
-/** A moment as `YYYY-MM-DD HH:MM` in `zone` with its name and offset; UTC when unset. */
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+/** A moment as `Ddd YYYY-MM-DD HH:MM` in `zone` with its name and offset; UTC when unset. */
 export function stampIn(ts: number, zone: string): string {
   const iso = new Date(ts).toISOString();
-  const utc = `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC`;
+  // The weekday is spelled out: a model cannot be trusted to work it out from a date,
+  // and "this week" depends on it.
+  const utc = `${WEEKDAYS[new Date(ts).getUTCDay()]} ${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC`;
   if (!zone || zone === "UTC") return utc;
   try {
     const parts = Object.fromEntries(
@@ -228,6 +232,7 @@ export function stampIn(ts: number, zone: string): string {
         hour: "2-digit",
         minute: "2-digit",
         hourCycle: "h23",
+        weekday: "short",
         timeZoneName: "longOffset",
       })
         .formatToParts(new Date(ts))
@@ -235,7 +240,7 @@ export function stampIn(ts: number, zone: string): string {
     );
     // "GMT+05:30", or plain "GMT" at offset zero.
     const offset = parts.timeZoneName === "GMT" ? "+00:00" : parts.timeZoneName.slice(3);
-    return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute} ${zone}, UTC${offset}`;
+    return `${parts.weekday} ${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute} ${zone}, UTC${offset}`;
   } catch {
     // A zone the runtime no longer knows: UTC is right, just not local.
     return utc;

@@ -1,3 +1,4 @@
+import { isTimeZone } from "./validation/config";
 import { createOpenAI } from "@ai-sdk/openai";
 import { Workspace } from "@cloudflare/shell";
 import {
@@ -89,6 +90,13 @@ export const CALLER_KEY_HEADER = "x-openrouter-key";
  * servers for that turn (none, if it names none of them). Without it nothing changes.
  */
 export const MCP_SERVERS_HEADER = "x-mcp-servers";
+
+/**
+ * The sender's IANA time zone, which the web chat sends with every message. An agent
+ * with no time zone of its own adopts it, so its messages are stamped with the user's
+ * date from the first chat on, on every channel, without a trip to Settings.
+ */
+export const TIME_ZONE_HEADER = "x-time-zone";
 
 /** The servers a turn may use: all of them, or only those `names` lists (any case). */
 function onlyNamed(servers: McpServerRow[], names: string[] | null): McpServerRow[] {
@@ -342,6 +350,20 @@ export class SessionAgent extends Think<Env> {
     }
   }
 
+  /** Set the agent's time zone from a chat's `TIME_ZONE_HEADER` while it has none. */
+  private async adoptTimeZone(request: Request, path: string) {
+    if (request.method !== "POST" || (path !== "stream" && path !== "chat")) return;
+    if (this.config().time_zone) return;
+    const zone = (request.headers.get(TIME_ZONE_HEADER) ?? "").trim();
+    if (!zone || zone === "UTC" || zone.length > 100 || !isTimeZone(zone)) return;
+    const settings = this.settings();
+    this.currentConfig = await this.registry().setConfig(
+      { time_zone: zone },
+      settings.default_model,
+      settings.config_defaults
+    );
+  }
+
   private clearCallerOptions() {
     this.callerKey = "";
     this.callerMcp = null;
@@ -517,6 +539,7 @@ export class SessionAgent extends Think<Env> {
     // Before the config, which the caller's MCP choice narrows.
     this.takeCallerOptions(request, path);
     await this.loadConfig();
+    await this.adoptTimeZone(request, path);
 
     // Streaming owns its own metering: the object stays billable until the last token.
     if (request.method === "POST" && path === "stream") {
