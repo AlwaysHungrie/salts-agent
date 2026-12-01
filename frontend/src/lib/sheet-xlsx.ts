@@ -5,8 +5,7 @@ import { isError, letters, type Column, type NumberFormat } from "./sheet-grid";
  * A sheet as an Excel workbook that keeps working in Excel: computed columns and
  * summaries are written as real formulas (column names turned into cell references),
  * each with the value the server worked out, so the file shows figures before Excel
- * recalculates. Rows go on the first worksheet, summaries on "Summaries", and each saved
- * pivot on its own worksheet as the figures it had when downloaded.
+ * recalculates. Rows go on the first worksheet, summaries on "Summaries".
  */
 
 /** Functions Excel only reads from a file under their `_xlfn.` name; without it, #NAME?. */
@@ -173,32 +172,6 @@ export async function sheetXlsx(title: string, sheet: SheetView): Promise<ArrayB
         return summaryCell(name);
       });
       sum.getCell(i + 2, 2).value = { formula, result: cached(s.value) } as never;
-    });
-  }
-
-  for (const p of sheet.pivots ?? []) {
-    const ws = book.addWorksheet(sheetName(p.name, taken));
-    const by = cols.find((c) => c.name === p.group_by);
-    const heads = [p.result.group_by ?? p.group_by, "rows", ...p.result.aggregates];
-    ws.addRow(heads).font = { bold: true };
-    const fmts = p.aggregates.map((a) =>
-      a.fn === "count" ? undefined : excelNumFmt(cols.find((c) => c.name === a.column)?.format)
-    );
-    const line = (key: string, rows: number, values: SheetCell[], bold = false) => {
-      const row = ws.addRow([key, rows, ...values]);
-      fmts.forEach((f, i) => {
-        if (f) row.getCell(i + 3).numFmt = f;
-      });
-      if (bold) row.font = { bold: true };
-    };
-    for (const g of p.result.groups) line(g.key, g.rows, g.values);
-    line("Total", p.result.total.rows, p.result.total.values, true);
-    ws.addRow([]);
-    ws.addRow([
-      `Figures as of ${new Date().toISOString().slice(0, 10)}${by ? `, grouped by ${by.name}` : ""}.`,
-    ]).font = { italic: true };
-    ws.columns.forEach((c, i) => {
-      c.width = i === 0 ? 24 : 16;
     });
   }
 

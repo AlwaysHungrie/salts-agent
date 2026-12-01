@@ -35,7 +35,6 @@ export type {
   RowFilter,
   SheetColumnView,
   SheetLimits,
-  SheetPivot,
   SheetRow,
   SheetView,
 } from "./sheet";

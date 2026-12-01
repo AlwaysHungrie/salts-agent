@@ -64,24 +64,7 @@ export type SheetView = {
   columns: SheetColumnView[];
   summaries: { name: string; formula: string; value: Cell }[];
   rows: SheetRow[];
-  /** Saved pivots, each grouped and totalled over every row as the sheet now stands. */
-  pivots: SheetPivotView[];
 };
-
-/**
- * A saved pivot: the sheet's rows grouped by one column (a date column by day, week,
- * month or year) with aggregates over others, kept on the sheet so it stays current.
- * Worked out in code from the evaluated rows, as query_sheet is.
- */
-export type SheetPivot = {
-  name: string;
-  group_by: string;
-  period?: Period;
-  aggregates: Aggregate[];
-};
-
-/** A pivot with its table as the sheet now stands. */
-export type SheetPivotView = SheetPivot & { result: QueryResult };
 
 /** The ceilings a sheet write is checked against, from the deployment settings. */
 export type SheetLimits = {
@@ -790,70 +773,6 @@ function aggregate(rows: SheetRow[], agg: Aggregate): Cell {
   if (nums.length === 0) return agg.fn === "avg" ? "#DIV/0!" : null;
   if (agg.fn === "avg") return tidy(nums.reduce((a, b) => a + b, 0) / nums.length);
   return tidy(agg.fn === "min" ? Math.min(...nums) : Math.max(...nums));
-}
-
-/**
- * Check pivots against the columns: names unique and short, every column there, every
- * aggregate one the column takes. Returns them with column names as the sheet spells them.
- */
-export function checkPivots(
-  columns: SheetColumn[],
-  pivots: SheetPivot[],
-  limits: SheetLimits
-): SheetPivot[] {
-  const problems: string[] = [];
-  if (pivots.length > limits.summaries) {
-    problems.push(
-      `a sheet may have at most ${limits.summaries} pivots (this would have ${pivots.length})`
-    );
-  }
-  const seen = new Set<string>();
-  const clean = pivots.map((p) => {
-    const name = String(p?.name ?? "").trim();
-    const label = `pivot "${name}"`;
-    if (!name || name.length > 40) problems.push(`a pivot's name is 1 to 40 characters`);
-    if (seen.has(lower(name))) problems.push(`the pivot name "${name}" is used twice`);
-    seen.add(lower(name));
-    if (!p?.group_by) {
-      problems.push(`${label} needs a column to group by`);
-      return p;
-    }
-    try {
-      const aggregates = Array.isArray(p.aggregates) ? p.aggregates : [];
-      // Grouping no rows checks every column, aggregate and period without the cost.
-      groupRows(columns, [], p.group_by, aggregates, p.period);
-      const out: SheetPivot = {
-        name,
-        group_by: columnNamed(columns, p.group_by).name,
-        aggregates: aggregates.map((a) =>
-          a.column ? { fn: a.fn, column: columnNamed(columns, a.column).name } : { fn: a.fn }
-        ),
-      };
-      if (p.period) out.period = p.period;
-      return out;
-    } catch (err) {
-      problems.push(`${label}: ${err instanceof Error ? err.message : String(err)}`);
-      return p;
-    }
-  });
-  if (problems.length) fail([...new Set(problems)]);
-  return clean;
-}
-
-/** A pivot with a column renamed, wherever it names that column. */
-export function renameInPivot(p: SheetPivot, from: string, to: string): SheetPivot {
-  const swap = (c: string) => (lower(c) === lower(from) ? to : c);
-  return {
-    ...p,
-    group_by: swap(p.group_by),
-    aggregates: p.aggregates.map((a) => (a.column ? { ...a, column: swap(a.column) } : a)),
-  };
-}
-
-/** A pivot as the model reads it: `by_product: sum(profit), count(rows) by product`. */
-export function describePivot(p: SheetPivot): string {
-  const aggs = p.aggregates.map((a) => (a.column ? `${a.fn}(${a.column})` : "count(rows)"));
-  return `${p.name}: ${aggs.join(", ")} by ${p.group_by}${p.period ? ` per ${p.period}` : ""}`;
 }
 
 export type QueryResult = {

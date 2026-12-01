@@ -13,7 +13,7 @@ import {
   SquareFunction,
   Trash2,
 } from "lucide-react";
-import type { SheetAggregate, SheetCell, SheetPivot, SheetPivotDef, UserList } from "@/lib/agent";
+import type { SheetCell, UserList } from "@/lib/agent";
 import {
   displayText,
   formatChoices,
@@ -61,7 +61,6 @@ type Editing = Pos & { text: string; typed: boolean; from: "cell" | "bar" };
 type Menu =
   | { kind: "column"; c: number; x: number; y: number }
   | { kind: "add"; x: number; y: number }
-  | { kind: "pivot"; name: string | null; x: number; y: number }
   | { kind: "cell"; x: number; y: number };
 
 const defaultWidth = (c: Column) =>
@@ -96,9 +95,8 @@ const monthFirst = () =>
  * the formula for every row, as an Excel table does, and a computed cell cannot be typed
  * over with a value. Columns are added, renamed, retyped, formatted and deleted from the
  * column menu, and summaries are added and edited from the strip below the grid. A row
- * typed into the blank rows below is saved once its required cells are filled. Saved
- * pivots sit in tabs under the grid, as Excel's sheet tabs do. Every change is saved
- * straight away, all or none, and the sheet comes back evaluated.
+ * typed into the blank rows below is saved once its required cells are filled. Every
+ * change is saved straight away, all or none, and the sheet comes back evaluated.
  */
 export function SheetGrid({
   sessionId,
@@ -161,11 +159,6 @@ export function SheetGrid({
   const [anchor, setAnchor] = useState<Pos>({ r: 0, c: 0 });
   const [focus, setFocus] = useState<Pos>({ r: 0, c: 0 });
   const [summary, setSummary] = useState<string | null>(null);
-  // The pivot shown in place of the grid, by name; null shows the sheet itself.
-  const [tab, setTab] = useState<string | null>(null);
-  // A Worker from before pivots sends none.
-  const pivots = sheet.pivots ?? [];
-  const shownPivot = tab ? pivots.find((p) => p.name === tab) : undefined;
   const top = Math.min(anchor.r, focus.r);
   const bottom = Math.max(anchor.r, focus.r);
   const left = Math.min(anchor.c, focus.c);
@@ -194,7 +187,7 @@ export function SheetGrid({
   }, [list]);
   const queue = useRef<Promise<void>>(Promise.resolve());
   // Each entry undoes (or redoes) one change: the steps that take the sheet back,
-  // whether the change was to rows or to columns, summaries and pivots. Entries are
+  // whether the change was to rows or to columns and summaries. Entries are
   // replayed newest first, so a row edit is undone against the columns it was made with.
   const undoStack = useRef<Step[][]>([]);
   const redoStack = useRef<Step[][]>([]);
@@ -311,7 +304,7 @@ export function SheetGrid({
     if (steps) run(steps, "redo");
   };
 
-  /** Save a change to the columns, summaries or pivots; Ctrl+Z takes it back. */
+  /** Save a change to the columns or summaries; Ctrl+Z takes it back. */
   const sendStructure = (edit: StructureEdit, done?: () => void) =>
     run([{ structure: edit }], "new", [], done);
 
@@ -897,9 +890,7 @@ export function SheetGrid({
   return (
     <div className="flex h-full min-h-0 flex-col text-[13px]">
       {/* Name box and formula bar. */}
-      <div
-        className={`border-hairline-soft flex items-center gap-2 border-b px-3 py-1.5 ${shownPivot ? "hidden" : ""}`}
-      >
+      <div className="border-hairline-soft flex items-center gap-2 border-b px-3 py-1.5">
         <div
           className="border-hairline text-ink tnum w-24 shrink-0 truncate rounded-md border px-2 py-1 font-mono text-xs"
           title="Cell"
@@ -952,7 +943,7 @@ export function SheetGrid({
           setViewport((v) => (Math.abs(v.top - t) < ROW_H ? v : { ...v, top: t }));
           setMenu(null);
         }}
-        className={`relative min-h-0 flex-1 overflow-auto outline-none select-none ${shownPivot ? "hidden" : ""}`}
+        className="relative min-h-0 flex-1 overflow-auto outline-none select-none"
       >
         <table
           className="border-separate border-spacing-0"
@@ -1213,8 +1204,6 @@ export function SheetGrid({
         </table>
       </div>
 
-      {shownPivot && <PivotTable pivot={shownPivot} columns={cols} />}
-
       {/* Summaries: the sheet's named totals and constants. */}
       <div className="border-hairline-soft flex items-center gap-1.5 overflow-x-auto border-t px-3 py-1.5">
         <span className="text-muted shrink-0 text-xs">Summaries</span>
@@ -1251,56 +1240,6 @@ export function SheetGrid({
         <SummaryAdder onAdd={saveSummary} />
       </div>
 
-      {/* Tabs: the sheet, then each saved pivot. */}
-      <div className="border-hairline-soft flex items-center gap-1 overflow-x-auto border-t px-2 py-1 text-xs">
-        <button
-          type="button"
-          onClick={() => setTab(null)}
-          className={`shrink-0 rounded-md px-2.5 py-1 ${!shownPivot ? "bg-canvas-soft text-ink font-semibold" : "text-muted hover:text-ink"}`}
-        >
-          Sheet
-        </button>
-        {pivots.map((p) => (
-          <button
-            key={p.name}
-            type="button"
-            onClick={() => setTab(p.name)}
-            onDoubleClick={(e) => {
-              const r = e.currentTarget.getBoundingClientRect();
-              setMenu({ kind: "pivot", name: p.name, x: r.left, y: r.top - 8 });
-            }}
-            title="Double-click to change this pivot"
-            className={`shrink-0 rounded-md px-2.5 py-1 ${shownPivot?.name === p.name ? "bg-canvas-soft text-ink font-semibold" : "text-muted hover:text-ink"}`}
-          >
-            {p.name}
-          </button>
-        ))}
-        {shownPivot && (
-          <button
-            type="button"
-            aria-label={`Change pivot ${shownPivot.name}`}
-            title="Change this pivot"
-            onClick={(e) => {
-              const r = e.currentTarget.getBoundingClientRect();
-              setMenu({ kind: "pivot", name: shownPivot.name, x: r.left, y: r.top - 8 });
-            }}
-            className="text-muted hover:text-ink hover:bg-canvas-soft flex h-6 w-6 shrink-0 items-center justify-center rounded"
-          >
-            <Pencil size={12} />
-          </button>
-        )}
-        <button
-          type="button"
-          onClick={(e) => {
-            const r = e.currentTarget.getBoundingClientRect();
-            setMenu({ kind: "pivot", name: null, x: r.left, y: r.top - 8 });
-          }}
-          className="text-muted hover:text-ink hover:bg-canvas-soft flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1"
-        >
-          <Plus size={12} /> Pivot
-        </button>
-      </div>
-
       {/* Status bar. */}
       <div className="border-hairline-soft bg-canvas-soft flex items-center gap-4 border-t px-3 py-1 text-xs">
         <span
@@ -1326,33 +1265,7 @@ export function SheetGrid({
 
       {menu && (
         <MenuLayer onClose={() => setMenu(null)} x={menu.x} y={menu.y} alignRight={menu.kind !== "cell"}>
-          {menu.kind === "pivot" ? (
-            <PivotForm
-              columns={cols}
-              pivot={menu.name ? pivots.find((p) => p.name === menu.name) : undefined}
-              onSave={(def) => {
-                const was = menu.name;
-                sendStructure(
-                  {
-                    pivots: {
-                      set: [def],
-                      remove: was && was.toLowerCase() !== def.name.trim().toLowerCase() ? [was] : [],
-                    },
-                  },
-                  () => setTab(def.name.trim())
-                );
-                setMenu(null);
-              }}
-              onDelete={
-                menu.name
-                  ? () => {
-                      sendStructure({ pivots: { remove: [menu.name!] } }, () => setTab(null));
-                      setMenu(null);
-                    }
-                  : undefined
-              }
-            />
-          ) : menu.kind === "add" ? (
+          {menu.kind === "add" ? (
             <ColumnForm
               title="Add a column"
               onSubmit={(spec) => {
@@ -1530,208 +1443,6 @@ function MenuItem({
 }
 
 type ColumnSpec = { name: string; type: ColumnType; formula?: string };
-
-const AGG_FNS: SheetAggregate["fn"][] = ["sum", "count", "avg", "min", "max"];
-const PERIODS = ["day", "week", "month", "year"] as const;
-
-/** A saved pivot as a table: one line per group, then the total. */
-function PivotTable({ pivot, columns }: { pivot: SheetPivot; columns: Column[] }) {
-  const { result } = pivot;
-  const colOf = (a: SheetAggregate) =>
-    a.fn === "count" ? undefined : columns.find((c) => c.name === a.column);
-  const cell = (v: SheetCell, i: number) => (
-    <td
-      key={i}
-      className={`border-hairline-soft tnum border-b px-3 py-1.5 text-right ${isError(v) ? "text-red-600" : ""}`}
-    >
-      {displayText(v, colOf(pivot.aggregates[i]))}
-    </td>
-  );
-  return (
-    <div className="min-h-0 flex-1 overflow-auto">
-      <table className="min-w-full border-separate border-spacing-0 text-[13px]">
-        <thead>
-          <tr>
-            {[result.group_by ?? pivot.group_by, "rows", ...result.aggregates].map((h, i) => (
-              <th
-                key={h + i}
-                className={`border-hairline bg-canvas-soft text-ink sticky top-0 border-b px-3 py-1.5 font-semibold ${i ? "text-right" : "text-left"}`}
-              >
-                {h}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {result.groups.map((g) => (
-            <tr key={g.key}>
-              <td className="border-hairline-soft border-b px-3 py-1.5">{g.key}</td>
-              <td className="border-hairline-soft tnum text-muted border-b px-3 py-1.5 text-right">
-                {g.rows}
-              </td>
-              {g.values.map(cell)}
-            </tr>
-          ))}
-          <tr className="font-semibold">
-            <td className="border-hairline-soft border-b px-3 py-1.5">Total</td>
-            <td className="border-hairline-soft tnum border-b px-3 py-1.5 text-right">
-              {result.total.rows}
-            </td>
-            {result.total.values.map(cell)}
-          </tr>
-        </tbody>
-      </table>
-      {result.groups.length === 0 && (
-        <p className="text-muted px-3 py-4 text-xs">No rows to group yet.</p>
-      )}
-    </div>
-  );
-}
-
-/** A new pivot, or a change to one: what to group by and what to total. */
-function PivotForm({
-  columns,
-  pivot,
-  onSave,
-  onDelete,
-}: {
-  columns: Column[];
-  pivot?: SheetPivotDef;
-  onSave: (def: SheetPivotDef) => void;
-  onDelete?: () => void;
-}) {
-  const numeric = columns.filter((c) => c.type === "number" || c.type === "bool");
-  const [name, setName] = useState(pivot?.name ?? "");
-  const [groupBy, setGroupBy] = useState(pivot?.group_by ?? columns[0]?.name ?? "");
-  const [period, setPeriod] = useState<SheetPivotDef["period"] | "">(pivot?.period ?? "");
-  const [aggs, setAggs] = useState<SheetAggregate[]>(
-    pivot?.aggregates ?? [numeric[0] ? { fn: "sum", column: numeric[0].name } : { fn: "count" }]
-  );
-  const isDate = columns.find((c) => c.name === groupBy)?.type === "date";
-  const setAgg = (i: number, a: SheetAggregate) =>
-    setAggs((xs) => xs.map((x, j) => (j === i ? a : x)));
-  return (
-    <form
-      className="flex flex-col gap-2 px-3 py-2"
-      onKeyDown={(e) => e.stopPropagation()}
-      onSubmit={(e) => {
-        e.preventDefault();
-        if (!name.trim() || !groupBy || aggs.length === 0) return;
-        onSave({
-          name: name.trim(),
-          group_by: groupBy,
-          ...(isDate && period ? { period } : {}),
-          aggregates: aggs.map((a) => (a.fn === "count" ? { fn: "count" } : a)),
-        });
-      }}
-    >
-      <div className="text-ink text-xs font-semibold">{pivot ? "Change pivot" : "New pivot"}</div>
-      <input
-        autoFocus
-        value={name}
-        onChange={(e) => setName(e.target.value)}
-        placeholder="Name, e.g. Profit by product"
-        maxLength={40}
-        className={inputClass}
-      />
-      <label className="flex items-center gap-2">
-        <span className="text-muted w-16 shrink-0 text-xs">Group by</span>
-        <select value={groupBy} onChange={(e) => setGroupBy(e.target.value)} className={inputClass}>
-          {columns.map((c) => (
-            <option key={c.name} value={c.name}>
-              {c.name}
-            </option>
-          ))}
-        </select>
-      </label>
-      {isDate && (
-        <label className="flex items-center gap-2">
-          <span className="text-muted w-16 shrink-0 text-xs">Per</span>
-          <select
-            value={period ?? ""}
-            onChange={(e) => setPeriod(e.target.value as SheetPivotDef["period"] | "")}
-            className={inputClass}
-          >
-            <option value="">each date</option>
-            {PERIODS.map((p) => (
-              <option key={p} value={p}>
-                {p}
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
-      <div className="text-muted text-xs">Totals</div>
-      {aggs.map((a, i) => (
-        <div key={i} className="flex items-center gap-1.5">
-          <select
-            value={a.fn}
-            onChange={(e) => {
-              const fn = e.target.value as SheetAggregate["fn"];
-              setAgg(i, fn === "count" ? { fn } : { fn, column: a.column ?? numeric[0]?.name });
-            }}
-            className={`${inputClass} w-20`}
-            aria-label="Total"
-          >
-            {AGG_FNS.map((f) => (
-              <option key={f} value={f}>
-                {f}
-              </option>
-            ))}
-          </select>
-          {a.fn === "count" ? (
-            <span className="text-muted flex-1 text-xs">rows</span>
-          ) : (
-            <select
-              value={a.column ?? ""}
-              onChange={(e) => setAgg(i, { fn: a.fn, column: e.target.value })}
-              className={inputClass}
-              aria-label="Column"
-            >
-              {numeric.map((c) => (
-                <option key={c.name} value={c.name}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
-          )}
-          <button
-            type="button"
-            aria-label="Remove this total"
-            disabled={aggs.length === 1}
-            onClick={() => setAggs((xs) => xs.filter((_, j) => j !== i))}
-            className="text-muted hover:text-ink disabled:opacity-30"
-          >
-            <Trash2 size={12} />
-          </button>
-        </div>
-      ))}
-      <button
-        type="button"
-        onClick={() =>
-          setAggs((xs) => [...xs, numeric[0] ? { fn: "sum", column: numeric[0].name } : { fn: "count" }])
-        }
-        className="text-muted hover:text-ink flex items-center gap-1 self-start text-xs"
-      >
-        <Plus size={12} /> Add a total
-      </button>
-      <div className="flex items-center justify-end gap-2">
-        {onDelete && (
-          <button type="button" onClick={onDelete} className="mr-auto text-xs text-red-600">
-            Delete pivot
-          </button>
-        )}
-        <button
-          type="submit"
-          disabled={!name.trim()}
-          className="bg-accent text-on-primary rounded-md px-2.5 py-1 text-xs disabled:opacity-40"
-        >
-          Save
-        </button>
-      </div>
-    </form>
-  );
-}
 
 const inputClass =
   "border-hairline w-full rounded-md border px-2 py-1 text-xs outline-none focus:border-accent";

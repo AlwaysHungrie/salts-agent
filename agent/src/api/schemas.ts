@@ -351,36 +351,6 @@ export const NumberFormatSchema = z
     description: "How a number column is shown. Display only: formulas see the plain number.",
   });
 
-export const SheetPivotSchema = z
-  .object({
-    name: z.string(),
-    group_by: z.string().openapi({ description: "The column rows are grouped by." }),
-    period: z
-      .enum(["day", "week", "month", "year"])
-      .optional()
-      .openapi({ description: "Buckets a date column's groups." }),
-    aggregates: z.array(
-      z.object({
-        fn: z.enum(["sum", "count", "avg", "min", "max"]),
-        column: z.string().optional().openapi({ description: "Omitted for a count of rows." }),
-      })
-    ),
-  })
-  .openapi("SheetPivot", {
-    description: "A saved pivot: rows grouped by one column, with aggregates over others.",
-  });
-
-const SheetPivotViewSchema = SheetPivotSchema.extend({
-  result: z.object({
-    group_by: z.string().nullable(),
-    aggregates: z.array(z.string()).openapi({ description: 'Headings, e.g. "sum(profit)".' }),
-    groups: z.array(
-      z.object({ key: z.string(), rows: z.number(), values: z.array(SheetCellSchema) })
-    ),
-    total: z.object({ rows: z.number(), values: z.array(SheetCellSchema) }),
-  }),
-}).openapi("SheetPivotView");
-
 export const SheetViewSchema = z
   .object({
     columns: z.array(
@@ -398,7 +368,6 @@ export const SheetViewSchema = z
     ),
     summaries: z.array(z.object({ name: z.string(), formula: z.string(), value: SheetCellSchema })),
     rows: z.array(z.object({ id: z.number(), values: z.record(z.string(), SheetCellSchema) })),
-    pivots: z.array(SheetPivotViewSchema),
   })
   .openapi("SheetView");
 pin<Same<z.infer<typeof SheetViewSchema>, SheetView>>();

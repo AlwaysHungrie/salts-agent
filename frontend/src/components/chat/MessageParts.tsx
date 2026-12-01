@@ -38,7 +38,6 @@ export const TOOL_LABELS: Record<
   delete_list: ["Deleting list", "Deleted list", "Could not delete list"],
   define_columns: ["Changing columns", "Changed columns", "Could not change columns"],
   set_summaries: ["Setting totals", "Set totals", "Could not set totals"],
-  set_pivots: ["Saving the breakdown", "Saved the breakdown", "Could not save the breakdown"],
   add_rows: ["Adding rows", "Added rows", "Could not add rows"],
   update_rows: ["Updating rows", "Updated rows", "Could not update rows"],
   remove_rows: ["Removing rows", "Removed rows", "Could not remove rows"],
