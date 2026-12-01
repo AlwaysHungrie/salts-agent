@@ -4,6 +4,7 @@ import type { Context } from "hono";
 import { type ApiApp, type ApiEnv, jsonOf, keepForward, refusals } from "../api/app";
 import {
   AttachmentSchema,
+  NumberFormatSchema,
   UserListSchema,
   OkSchema,
   SessionMetaSchema,
@@ -329,6 +330,72 @@ const editSheet = createRoute({
   responses: { 200: jsonOf(withMeta({ list: UserListSchema })), ...refusals(400, 404) },
 });
 
+const columnTypes = z.enum(["text", "number", "date", "bool", "choice"]);
+
+const editSheetStructure = createRoute({
+  method: "post",
+  path: "/agents/session-agent/{sessionId}/lists/{listId}/structure",
+  tags: ["Files"],
+  summary: "Change a sheet's columns and summaries",
+  description:
+    "Change one of the owner's sheets the way the agent's define_columns and set_summaries tools do: add, rename, retype, move, format or remove columns, set or clear a computed column's formula, and set or remove summaries. A rename carries into every formula that uses the old name. Column changes apply in order, all or none, then summary changes, all or none. Answers with the sheet as it now is; a refused change answers 400 with what was wrong.",
+  middleware,
+  request: {
+    params: SessionParams.extend({
+      listId: z.string().openapi({ param: { name: "listId", in: "path" } }),
+    }),
+    body: {
+      required: true,
+      content: {
+        "application/json": {
+          schema: z
+            .object({
+              columns: z
+                .array(
+                  z.object({
+                    op: z.enum([
+                      "add",
+                      "rename",
+                      "retype",
+                      "remove",
+                      "move",
+                      "format",
+                      "set_formula",
+                      "clear_formula",
+                    ]),
+                    column: z.string().optional(),
+                    name: z.string().optional(),
+                    to: z.string().optional(),
+                    before: z.string().optional(),
+                    type: columnTypes.optional(),
+                    required: z.boolean().optional(),
+                    options: z.array(z.string()).optional(),
+                    formula: z.string().optional(),
+                    format: NumberFormatSchema.nullable().optional(),
+                  })
+                )
+                .optional(),
+              summaries: z
+                .object({
+                  set: z.array(z.object({ name: z.string(), formula: z.string() })).optional(),
+                  remove: z.array(z.string()).optional(),
+                })
+                .optional(),
+            })
+            .openapi({
+              example: {
+                columns: [
+                  { op: "format", column: "price", format: { style: "currency", currency: "INR" } },
+                ],
+              },
+            }),
+        },
+      },
+    },
+  },
+  responses: { 200: jsonOf(withMeta({ list: UserListSchema })), ...refusals(400, 404) },
+});
+
 const listTasks = createRoute({
   method: "get",
   path: "/agents/session-agent/{sessionId}/tasks",
@@ -391,6 +458,7 @@ export function sessionAgentRoutes(app: ApiApp) {
     removeFile,
     listLists,
     editSheet,
+    editSheetStructure,
     listTasks,
     cancelTask,
   ]) {

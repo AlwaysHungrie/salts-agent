@@ -231,7 +231,7 @@ describe("what a sheet refuses", () => {
       lists,
       (o) =>
         o.defineColumns("T", [{ op: "add", name: "b", type: "number", formula: "a * qty" }], SHEET),
-      'the formula for column b uses "qty", which is not a column; it may use: a, b'
+      'the formula for column b uses "qty", which is not a column or summary; it may use: a, b'
     );
     await refused(
       lists,
@@ -800,18 +800,19 @@ describe("the sheet tools", () => {
       SHEET
     );
     await lists.addRows("B", [{ qty: 2, price: 5 }], SHEET);
-    // Renaming a column a formula uses needs the formula rewritten in the same batch.
-    await refused(
-      lists,
-      (o) => o.defineColumns("B", [{ op: "rename", column: "qty", to: "units" }], SHEET),
-      'uses "qty", which is not a column'
+    await lists.setSummaries("B", [{ name: "units_sold", formula: "SUM(qty)" }], [], SHEET);
+    // A rename carries into every formula and summary that uses the old name.
+    const renamed = await lists.defineColumns(
+      "B",
+      [{ op: "rename", column: "QTY", to: "units" }],
+      SHEET
     );
+    expect(renamed.columns.find((c) => c.name === "total")?.formula).toBe("units * price");
+    const after = await lists.readSheet("B", {}, SHEET);
+    expect(after.summaries).toEqual([{ name: "units_sold", formula: "SUM(units)", value: 2 }]);
     const result = await lists.defineColumns(
       "B",
-      [
-        { op: "rename", column: "qty", to: "units" },
-        { op: "set_formula", column: "total", formula: "units * price + 1" },
-      ],
+      [{ op: "set_formula", column: "total", formula: "units * price + 1" }],
       SHEET
     );
     expect(result.samples).toEqual({ total: 11 });
@@ -821,6 +822,7 @@ describe("the sheet tools", () => {
       total: 11,
     });
     await lists.defineColumns("B", [{ op: "remove", column: "total" }], SHEET);
+    await lists.setSummaries("B", [], ["units_sold"], SHEET);
     await refused(
       lists,
       (o) =>
@@ -833,6 +835,156 @@ describe("the sheet tools", () => {
           SHEET
         ),
       "a sheet needs at least one column"
+    );
+  });
+});
+
+describe("what makes a sheet more than a table", () => {
+  it("lets a computed column use a summary as a named constant, and refuses a circle through one", async () => {
+    const lists = listsOf();
+    await lists.create(
+      "Bills",
+      "",
+      LIMITS,
+      "sheet",
+      [
+        { name: "item", type: "text" },
+        { name: "amount", type: "number" },
+      ],
+      SHEET
+    );
+    await lists.addRows(
+      "Bills",
+      [
+        { item: "a", amount: 100 },
+        { item: "b", amount: 50 },
+      ],
+      SHEET
+    );
+    await lists.setSummaries("Bills", [{ name: "tax_rate", formula: "0.18" }], [], SHEET);
+    const { samples } = await lists.defineColumns(
+      "Bills",
+      [{ op: "add", name: "tax", type: "number", formula: "amount * tax_rate" }],
+      SHEET
+    );
+    expect(samples).toEqual({ tax: 9 });
+    // Changing the constant changes every row.
+    await lists.setSummaries("Bills", [{ name: "tax_rate", formula: "0.05" }], [], SHEET);
+    const page = await lists.readSheet("Bills", {}, SHEET);
+    expect(page.rows.map((r) => r.values.tax)).toEqual([5, 2.5]);
+    // A summary over a column whose formula uses that summary is a circle.
+    await refused(
+      lists,
+      (o) =>
+        o.defineColumns(
+          "Bills",
+          [{ op: "add", name: "share", type: "number", formula: "amount / all_tax" }],
+          SHEET
+        ),
+      'uses "all_tax", which is not a column or summary'
+    );
+    await refused(
+      lists,
+      (o) => o.setSummaries("Bills", [{ name: "tax_rate", formula: "SUM(tax)" }], [], SHEET),
+      /in a circle: (tax_rate → tax → tax_rate|tax → tax_rate → tax)/
+    );
+  });
+
+  it("evaluates lookups, text, conditional and money functions", async () => {
+    const lists = listsOf();
+    await salesSheet(lists);
+    await lists.addRows(
+      "Sales",
+      [
+        { date: "2026-11-23", product: "diary", qty: 3, price: 150, courier: 60 },
+        { date: "2026-11-24", product: "pen", qty: 10, price: 20, courier: 40 },
+      ],
+      SHEET
+    );
+    await lists.defineColumns(
+      "Sales",
+      [{ op: "add", name: "code", type: "text", formula: 'UPPER(LEFT(product, 3)) & "-" & qty' }],
+      SHEET
+    );
+    const summaries = await lists.setSummaries(
+      "Sales",
+      [
+        { name: "best", formula: "INDEX(product, MATCH(MAX(profit), profit, 0))" },
+        { name: "pen_price", formula: 'XLOOKUP("pen", product, price)' },
+        { name: "biggest_pen_qty", formula: 'MAXIFS(qty, product, "pen")' },
+      ],
+      [],
+      SHEET
+    );
+    expect(Object.fromEntries(summaries.map((s) => [s.name, s.value]))).toEqual({
+      best: "diary",
+      pen_price: 20,
+      biggest_pen_qty: 10,
+    });
+    const page = await lists.readSheet("Sales", {}, SHEET);
+    expect(page.rows.map((r) => r.values.code)).toEqual(["DIA-3", "PEN-10"]);
+  });
+
+  it("places, moves and formats columns, and checks the format", async () => {
+    const lists = listsOf();
+    await lists.create(
+      "C",
+      "",
+      LIMITS,
+      "sheet",
+      [
+        { name: "a", type: "number" },
+        { name: "b", type: "text" },
+      ],
+      SHEET
+    );
+    const { columns } = await lists.defineColumns(
+      "C",
+      [
+        { op: "add", name: "first", type: "number", before: "a" },
+        { op: "move", column: "b", before: "first" },
+        { op: "format", column: "a", format: { style: "currency", currency: "inr", decimals: 2 } },
+        { op: "add", name: "rate", type: "number", format: { style: "percent" } },
+      ],
+      SHEET
+    );
+    expect(columns.map((c) => c.name)).toEqual(["b", "first", "a", "rate"]);
+    expect(columns.find((c) => c.name === "a")?.format).toEqual({
+      style: "currency",
+      currency: "INR",
+      decimals: 2,
+    });
+    const page = await lists.readSheet("C", {}, SHEET);
+    expect(page.columns.find((c) => c.name === "rate")?.format).toEqual({ style: "percent" });
+    await lists.defineColumns("C", [{ op: "format", column: "a", format: null }], SHEET);
+    expect((await lists.readSheet("C", {}, SHEET)).columns[2].format).toBeUndefined();
+
+    await refused(
+      lists,
+      (o) =>
+        o.defineColumns("C", [{ op: "format", column: "b", format: { style: "number" } }], SHEET),
+      "only a number column has a format"
+    );
+    await refused(
+      lists,
+      (o) =>
+        o.defineColumns("C", [{ op: "format", column: "a", format: { style: "currency" } }], SHEET),
+      "needs its three-letter code"
+    );
+    await refused(
+      lists,
+      (o) =>
+        o.defineColumns(
+          "C",
+          [{ op: "format", column: "a", format: { style: "number", decimals: 9 } }],
+          SHEET
+        ),
+      "decimals is a whole number from 0 to 6"
+    );
+    await refused(
+      lists,
+      (o) => o.defineColumns("C", [{ op: "move", column: "a", before: "zzz" }], SHEET),
+      'there is no column "zzz"'
     );
   });
 });
@@ -916,5 +1068,36 @@ describe("the user's own edits from the sheet grid", () => {
     );
     await refused(lists, (o) => o.editSheet(groceries.id, { add: [ROW] }, SHEET), /not a sheet/);
     await refused(lists, (o) => o.editSheet(99_999, { add: [ROW] }, SHEET), /no longer exists/);
+  });
+
+  it("changes columns and summaries, and answers with the sheet evaluated", async () => {
+    const lists = listsOf();
+    await salesSheet(lists);
+    await lists.addRows("Sales", [ROW], SHEET);
+    const id = (await lists.index())[0].id;
+    const list = await lists.editStructure(
+      id,
+      {
+        columns: [
+          { op: "rename", column: "courier", to: "shipping" },
+          { op: "add", name: "margin", type: "number", formula: "profit / (qty * price)" },
+          { op: "format", column: "margin", format: { style: "percent", decimals: 1 } },
+        ],
+        summaries: { set: [{ name: "total_profit", formula: "SUM(profit)" }] },
+      },
+      SHEET
+    );
+    const sheet = list.sheet!;
+    expect(sheet.columns.find((c) => c.name === "profit")?.formula).toBe(
+      "IF(returned, -shipping, qty*price - shipping - commission)"
+    );
+    expect(sheet.rows[0].values.margin).toBeCloseTo(390 / 450, 9);
+    expect(sheet.summaries).toEqual([{ name: "total_profit", formula: "SUM(profit)", value: 390 }]);
+    await refused(lists, (o) => o.editStructure(id, {}, SHEET), "no changes given");
+    await refused(
+      lists,
+      (o) => o.editStructure(id, { summaries: { remove: ["nope"] } }, SHEET),
+      'there is no summary "nope"'
+    );
   });
 });

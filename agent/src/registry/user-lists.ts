@@ -11,11 +11,13 @@ import {
   filterRows,
   groupRows,
   isError,
+  renameInFormula,
   showCell,
   type Aggregate,
   type Cell,
   type ColumnType,
   type DateRange,
+  type NumberFormat,
   type Period,
   type QueryResult,
   type RowFilter,
@@ -67,16 +69,28 @@ export type ColumnSpec = {
   required?: boolean;
   options?: string[];
   formula?: string;
+  format?: NumberFormat;
 };
 
-/** One change to a sheet's columns, applied in order with the rest of its batch. */
+/**
+ * One change to a sheet's columns, applied in order with the rest of its batch. `before`
+ * places a new or moved column ahead of the column it names; without it, at the end.
+ */
 export type ColumnChange =
-  | ({ op: "add" } & ColumnSpec)
+  | ({ op: "add"; before?: string } & ColumnSpec)
   | { op: "rename"; column: string; to: string }
   | { op: "retype"; column: string; type?: ColumnType; required?: boolean; options?: string[] }
   | { op: "remove"; column: string }
+  | { op: "move"; column: string; before?: string }
+  | { op: "format"; column: string; format: NumberFormat | null }
   | { op: "set_formula"; column: string; formula: string }
   | { op: "clear_formula"; column: string };
+
+/** A change to the user's own sheet from the grid: its columns or its summaries. */
+export type StructureEdit = {
+  columns?: ColumnChange[];
+  summaries?: { set?: SheetSummaryDef[]; remove?: string[] };
+};
 
 /** The user's edits to a sheet's rows, applied together: removals, changes, additions. */
 export type SheetEdit = {
@@ -444,7 +458,8 @@ export class UserLists extends DurableObject {
   /**
    * Apply a batch of column changes in order, then check the result whole: the
    * definition, every existing row against it, and every formula evaluated. All or
-   * none. Returns the columns and each computed column's value in the latest row.
+   * none. A rename carries into every formula that uses the old name. Returns the
+   * columns and each computed column's value in the latest row.
    */
   defineColumns(
     name: string,
@@ -455,22 +470,47 @@ export class UserLists extends DurableObject {
     const sheet = this.findSheet(name);
     if (!Array.isArray(changes) || changes.length === 0) throw new Error("no column changes given");
     const columns = sheet.columns.map((c) => ({ ...c }));
+    const summaries = sheet.summaries.map((s) => ({ ...s }));
     let nextId = Math.max(0, ...columns.map((c) => c.id)) + 1;
     const stored = this.storedRows(sheet.list.id);
     const hasValues = (c: SheetColumn) =>
       stored.filter((r) => r.data[String(c.id)] !== null && r.data[String(c.id)] !== undefined)
         .length;
     const at = (column: string) => columns.indexOf(columnNamed(columns, String(column ?? "")));
+    /** Put a column ahead of `before`, or at the end without it. */
+    const place = (column: SheetColumn, before?: string) => {
+      if (before === undefined || before === null || before === "") columns.push(column);
+      else columns.splice(at(before), 0, column);
+    };
     changes.forEach((change, i) => {
       const step = `change ${i + 1} (${change?.op})`;
       try {
         switch (change.op) {
           case "add":
-            columns.push(columnFrom(change, nextId++));
+            place(columnFrom(change, nextId++), change.before);
             break;
-          case "rename":
-            columns[at(change.column)].name = String(change.to ?? "").trim();
+          case "rename": {
+            const c = columns[at(change.column)];
+            const to = String(change.to ?? "").trim();
+            for (const other of columns) {
+              if (other.formula !== undefined)
+                other.formula = renameInFormula(other.formula, c.name, to);
+            }
+            for (const s of summaries) s.formula = renameInFormula(s.formula, c.name, to);
+            c.name = to;
             break;
+          }
+          case "move": {
+            const [c] = columns.splice(at(change.column), 1);
+            place(c, change.before);
+            break;
+          }
+          case "format": {
+            const c = columns[at(change.column)];
+            if (change.format === null || change.format === undefined) delete c.format;
+            else c.format = cleanFormat(change.format);
+            break;
+          }
           case "retype": {
             const c = columns[at(change.column)];
             if (c.formula !== undefined && change.required)
@@ -500,13 +540,15 @@ export class UserLists extends DurableObject {
             delete columns[at(change.column)].formula;
             break;
           default:
-            throw new Error(`op is one of add, rename, retype, remove, set_formula, clear_formula`);
+            throw new Error(
+              `op is one of add, rename, retype, remove, move, format, set_formula, clear_formula`
+            );
         }
       } catch (err) {
         throw new Error(`${step}: ${err instanceof Error ? err.message : String(err)}`);
       }
     });
-    checkDefinition(columns, sheet.summaries, limits);
+    checkDefinition(columns, summaries, limits);
 
     // Every existing row against the new definition, before anything is written.
     const problems: string[] = [];
@@ -526,7 +568,7 @@ export class UserLists extends DurableObject {
         `existing rows do not fit the new columns, so nothing was changed. Fix or remove these rows first (or make the column not required):\n${problems.slice(0, 8).join("\n")}${problems.length > 8 ? `\n…and ${problems.length - 8} more` : ""}`
       );
     }
-    const result = evaluate(columns, sheet.summaries, rewritten);
+    const result = evaluate(columns, summaries, rewritten);
     this.ctx.storage.transactionSync(() => {
       for (const row of rewritten) {
         this.ctx.storage.sql.exec(
@@ -536,8 +578,9 @@ export class UserLists extends DurableObject {
         );
       }
       this.ctx.storage.sql.exec(
-        `UPDATE lists SET columns = ? WHERE id = ?`,
+        `UPDATE lists SET columns = ?, summaries = ? WHERE id = ?`,
         JSON.stringify(columns),
+        JSON.stringify(summaries),
         sheet.list.id
       );
     });
@@ -805,6 +848,25 @@ export class UserLists extends DurableObject {
     return this.sheetList(sheet);
   }
 
+  /**
+   * The user's own changes to a sheet's structure from the grid: columns added, renamed,
+   * moved, retyped, formatted, given or cleared formulas, and summaries set or removed.
+   * Checked like the model's own; columns first, then summaries, each all or none.
+   * Returns the sheet as it now is.
+   */
+  editStructure(id: number, edit: StructureEdit, limits: SheetLimits): UserList {
+    this.ensureSchema();
+    const row = this.rows<{ name: string }>(`SELECT name FROM lists WHERE id = ?`, Number(id))[0];
+    if (!row) throw new Error("this list no longer exists");
+    this.findSheet(row.name);
+    if (!edit?.columns?.length && !edit?.summaries) throw new Error("no changes given");
+    if (edit.columns?.length) this.defineColumns(row.name, edit.columns, limits);
+    if (edit.summaries) {
+      this.setSummaries(row.name, edit.summaries.set ?? [], edit.summaries.remove ?? [], limits);
+    }
+    return this.sheetList(this.findSheet(row.name));
+  }
+
   /** A page of a sheet: columns, summaries with values, and the matching rows. */
   readSheet(
     name: string,
@@ -874,7 +936,17 @@ function columnFrom(spec: ColumnSpec, id: number): SheetColumn {
   if (spec?.formula !== undefined && spec.formula !== null && String(spec.formula).trim() !== "") {
     column.formula = cleanFormula(String(spec.formula));
   }
+  if (spec?.format !== undefined && spec.format !== null) column.format = cleanFormat(spec.format);
   return column;
+}
+
+/** A number format as stored: only its known fields, the currency code upper-cased. */
+function cleanFormat(f: NumberFormat): NumberFormat {
+  const out: NumberFormat = { style: f?.style };
+  if (f?.decimals !== undefined && f.decimals !== null) out.decimals = Number(f.decimals);
+  if (f?.currency !== undefined && f.currency !== null)
+    out.currency = String(f.currency).trim().toUpperCase();
+  return out;
 }
 
 /** How many of a sheet's latest rows the per-turn index shows. */

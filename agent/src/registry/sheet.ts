@@ -12,14 +12,27 @@ import {
  *
  * The model names columns and never writes cell addresses. A computed column is a
  * row-level expression (`qty * price - courier`); a summary is a whole-sheet value
- * (`SUM(profit)`), in which a column name stands for the whole column. Both are
- * translated here to cell references on a scratch workbook: one "Data" sheet with a
- * column per sheet column and a row per row, and one "Summary" sheet with a cell per
- * summary.
+ * (`SUM(profit)`), in which a column name stands for the whole column. A computed column
+ * may also use a summary by name, which makes a summary such as `tax_rate = 0.18` a
+ * named constant the whole sheet shares. Both are translated here to cell references on
+ * a scratch workbook: one "Data" sheet with a column per sheet column and a row per row,
+ * and one "Summary" sheet with a cell per summary.
  */
 
 export type ColumnType = "text" | "number" | "date" | "bool" | "choice";
 export const COLUMN_TYPES: readonly ColumnType[] = ["text", "number", "date", "bool", "choice"];
+
+/**
+ * How a number column is shown: plain with a fixed number of decimals, as money in a
+ * currency (ISO 4217 code), or as a percentage (0.18 shows as 18%). Display only: the
+ * stored value and every formula see the plain number.
+ */
+export type NumberFormat = {
+  style: "number" | "currency" | "percent";
+  decimals?: number;
+  currency?: string;
+};
+export const FORMAT_STYLES: readonly NumberFormat["style"][] = ["number", "currency", "percent"];
 
 /** A column as stored. `id` keys the row data, so a rename leaves rows untouched. */
 export type SheetColumn = {
@@ -29,6 +42,7 @@ export type SheetColumn = {
   required: boolean;
   options?: string[];
   formula?: string;
+  format?: NumberFormat;
 };
 
 /** A column as the model and the web view see it. */
@@ -73,35 +87,81 @@ export type Aggregate = { fn: AggregateFn; column?: string };
 export type Period = "day" | "week" | "month" | "year";
 export const PERIODS: readonly Period[] = ["day", "week", "month", "year"];
 
-/** The functions a formula may call: arithmetic, aggregates, conditions and dates. */
+/**
+ * The functions a formula may call: the ones people reach for in Excel, minus those
+ * that spill into many cells (UNIQUE, FILTER, SORT), which a column or summary cannot hold.
+ */
 export const FORMULA_FUNCTIONS: readonly string[] = [
+  // Aggregates and conditional aggregates.
   "SUM",
   "SUMIF",
   "SUMIFS",
   "SUMPRODUCT",
+  "PRODUCT",
   "AVERAGE",
   "AVERAGEIF",
   "MEDIAN",
   "MIN",
   "MAX",
+  "MINIFS",
+  "MAXIFS",
+  "LARGE",
+  "SMALL",
+  "STDEV",
   "COUNT",
   "COUNTA",
   "COUNTBLANK",
   "COUNTIF",
   "COUNTIFS",
+  // Conditions and checks.
   "IF",
+  "IFS",
   "IFERROR",
+  "SWITCH",
+  "CHOOSE",
   "AND",
   "OR",
   "NOT",
+  "XOR",
+  "ISBLANK",
+  "ISNUMBER",
+  "ISTEXT",
+  "ISERROR",
+  // Lookups, over whole columns in a summary.
+  "XLOOKUP",
+  "VLOOKUP",
+  "INDEX",
+  "MATCH",
+  // Arithmetic and rounding.
   "ROUND",
   "ROUNDUP",
   "ROUNDDOWN",
+  "MROUND",
+  "CEILING",
+  "FLOOR",
   "ABS",
   "INT",
   "MOD",
   "POWER",
   "SQRT",
+  // Text.
+  "CONCATENATE",
+  "TEXTJOIN",
+  "LEFT",
+  "RIGHT",
+  "MID",
+  "LEN",
+  "UPPER",
+  "LOWER",
+  "PROPER",
+  "TRIM",
+  "SUBSTITUTE",
+  "FIND",
+  "SEARCH",
+  "EXACT",
+  "TEXT",
+  "VALUE",
+  // Dates.
   "DATE",
   "TODAY",
   "YEAR",
@@ -114,6 +174,14 @@ export const FORMULA_FUNCTIONS: readonly string[] = [
   "EDATE",
   "DAYS",
   "DATEDIF",
+  "NETWORKDAYS",
+  "WORKDAY",
+  // Money.
+  "PMT",
+  "FV",
+  "PV",
+  "NPV",
+  "RATE",
 ];
 const ALLOWED = new Set(FORMULA_FUNCTIONS);
 
@@ -233,12 +301,12 @@ function checkFormula(
       if (isLiteralName(t.text)) continue;
       if (!known.has(lower(t.text))) {
         problems.push(
-          `${where} uses "${t.text}", which is not a column${known.size ? `; it may use: ${[...new Set(known.values())].join(", ")}` : ""}`
+          `${where} uses "${t.text}", which is not a column or summary${known.size ? `; it may use: ${[...new Set(known.values())].join(", ")}` : ""}`
         );
       } else refs.push(lower(t.text));
     } else if (t.kind === "other" && /[$!:{}[\]#@';\\]/.test(t.text)) {
       problems.push(
-        `${where} contains "${t.text}". Formulas name columns (qty * price) and never use cell references, sheet names or array literals`
+        `${where} contains "${t.text}". Formulas name columns and summaries (qty * price) and never use cell references, sheet names or array literals`
       );
     }
   }
@@ -338,6 +406,12 @@ export function checkDefinition(
       } else if (c.options?.length) {
         problems.push(`column ${c.name} is ${c.type}; only a choice column has options`);
       }
+      if (c.format !== undefined) {
+        const bad = formatProblem(c.format);
+        if (c.type !== "number")
+          problems.push(`column ${c.name} is ${c.type}; only a number column has a format`);
+        else if (bad) problems.push(`column ${c.name}'s format: ${bad}`);
+      }
       if (c.formula !== undefined) {
         if (c.type === "choice")
           problems.push(`computed column ${c.name} cannot be a choice; use text`);
@@ -349,16 +423,16 @@ export function checkDefinition(
     }
     if (problems.length) fail(problems);
 
-    // Computed columns see the row's columns; summaries see columns and other summaries.
-    const columnNames = new Map(columns.map((c) => [lower(c.name), c.name]));
+    // Computed columns see the row's columns and the summaries; summaries see the
+    // columns whole and the other summaries.
     const allNames = new Map([
-      ...columnNames,
+      ...columns.map((c) => [lower(c.name), c.name] as const),
       ...summaries.map((s) => [lower(s.name), s.name] as const),
     ]);
     const deps = new Map<string, string[]>();
     for (const c of columns) {
       if (c.formula === undefined) continue;
-      deps.set(lower(c.name), checkFormula(`column ${c.name}`, c.formula, columnNames, limits, hf));
+      deps.set(lower(c.name), checkFormula(`column ${c.name}`, c.formula, allNames, limits, hf));
     }
     for (const s of summaries) {
       deps.set(lower(s.name), checkFormula(`summary ${s.name}`, s.formula, allNames, limits, hf));
@@ -375,6 +449,40 @@ export function checkDefinition(
   } finally {
     hf.destroy();
   }
+}
+
+/** What is wrong with a number format, or null when it is fine. */
+function formatProblem(f: NumberFormat): string | null {
+  if (typeof f !== "object" || f === null) return "give {style, decimals?, currency?}";
+  if (!FORMAT_STYLES.includes(f.style)) return `style is one of ${FORMAT_STYLES.join(", ")}`;
+  if (
+    f.decimals !== undefined &&
+    !(Number.isInteger(f.decimals) && f.decimals >= 0 && f.decimals <= 6)
+  ) {
+    return "decimals is a whole number from 0 to 6";
+  }
+  if (f.style === "currency" && !/^[A-Z]{3}$/.test(f.currency ?? "")) {
+    return "a currency format needs its three-letter code, e.g. INR or USD";
+  }
+  if (f.style !== "currency" && f.currency !== undefined) {
+    return "only a currency format has a currency";
+  }
+  return null;
+}
+
+/**
+ * A formula with one name swapped for another wherever it is used as a name: what a
+ * rename does to every formula on the sheet, as in Excel.
+ */
+export function renameInFormula(formula: string, from: string, to: string): string {
+  return tokens(formula)
+    .map((t) => (t.kind === "name" && lower(t.text) === lower(from) ? to : t.text))
+    .join("");
+}
+
+/** True when a formula uses `name` (any case). */
+export function formulaUses(formula: string, name: string): boolean {
+  return tokens(formula).some((t) => t.kind === "name" && lower(t.text) === lower(name));
 }
 
 // ---------------------------------------------------------------- values
@@ -475,10 +583,13 @@ export function evaluate(
   const n = Math.max(rows.length, 1);
   const index = new Map(columns.map((c, i) => [lower(c.name), i]));
   const summaryIndex = new Map(summaries.map((s, i) => [lower(s.name), i]));
+  const summaryCell = (name: string) => `Summary!$${letters(summaryIndex.get(name)!)}$1`;
   const data: RawCellContent[][] = rows.map((row, r) =>
     columns.map((c) =>
       c.formula !== undefined
-        ? `=${translate(c.formula, (name) => `${letters(index.get(name)!)}${r + 1}`)}`
+        ? `=${translate(c.formula, (name) =>
+            index.has(name) ? `${letters(index.get(name)!)}${r + 1}` : summaryCell(name)
+          )}`
         : engineValue(c, row.data[String(c.id)] ?? null)
     )
   );
@@ -489,7 +600,7 @@ export function evaluate(
       `=${translate(s.formula, (name) =>
         index.has(name)
           ? `Data!$${letters(index.get(name)!)}$1:$${letters(index.get(name)!)}$${n}`
-          : `Summary!$${letters(summaryIndex.get(name)!)}$1`
+          : summaryCell(name)
       )}`
   );
   const hf = HyperFormula.buildFromSheets(
@@ -727,6 +838,10 @@ export function describeColumn(c: SheetColumnView): string {
   let s = `${c.name}:${c.type}`;
   if (c.type === "choice") s += `(${(c.options ?? []).join("|")})`;
   if (c.required) s += " required";
+  if (c.format) {
+    const { style, decimals, currency } = c.format;
+    s += ` [${style === "currency" ? currency : style}${decimals !== undefined ? ` ${decimals}dp` : ""}]`;
+  }
   if (c.formula !== undefined) s += ` = ${c.formula}`;
   return s;
 }

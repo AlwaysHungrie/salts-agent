@@ -542,6 +542,8 @@ export type SheetView = {
     required: boolean;
     options?: string[];
     formula?: string;
+    /** How a number column is shown. Display only: formulas see the plain number. */
+    format?: { style: "number" | "currency" | "percent"; decimals?: number; currency?: string };
   }[];
   summaries: { name: string; formula: string; value: SheetCell }[];
   rows: { id: number; values: Record<string, SheetCell> }[];
