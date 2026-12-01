@@ -16,6 +16,7 @@ import { modelCatalog } from "../models";
 import { TELEGRAM_WHITELIST_DEFAULTS } from "../capabilities";
 import { type Config, DEFAULT_META, type MetaSettings, type ModelChoice } from "../registry";
 import { deploymentSettings } from "../settings";
+import { configModels, metaModels, requireZdr } from "../zdr";
 import { redact, validateConfig } from "../validation/config";
 import { lockedColumns, redactMeta, validateMeta } from "../validation/meta";
 import { capabilitiesFor, modelOptions, notedCapabilities } from "../worker/capability-views";
@@ -259,6 +260,7 @@ async function patchConfig({ env, url, agentId, reg, email }: AgentCall, body: P
   }
   const meta = await reg.meta();
   refuseUnofferedModel(patch, meta.models);
+  await requireZdr(configModels(patch));
   // Locked columns are dropped rather than refused, so one stale tab does not block
   // every other setting in the same save.
   const locks = lockedColumns(meta.locked);
@@ -336,6 +338,7 @@ async function patchMeta(
   } catch (err) {
     throw new ApiError(400, errorMessage(err));
   }
+  await requireZdr(metaModels(meta));
   // A default may only name a key from the admin's own wallet.
   await withWalletKey(env, email, { openrouter_key_id: meta.defaults.openrouter_key_id ?? "" });
   const saved = await reg.setMeta(meta);
@@ -349,6 +352,7 @@ async function patchMeta(
       throw new ApiError(400, errorMessage(err));
     }
     refuseUnofferedModel(patch, saved.models);
+    await requireZdr(configModels(patch));
     patch = await withWalletKey(env, email, patch);
     // Not filtered by locks: this is the page that decides them.
     config = await writeConfig(env, reg, patch);

@@ -10,9 +10,10 @@ import {
 } from "../registry";
 import { deploymentSettings } from "../settings";
 import { validateMeta, validateMetadata } from "../validation/meta";
+import { metaModels, requireZdr } from "../zdr";
 import { callerEmail } from "../worker/auth";
 import { capabilitiesFor, notedCapabilities } from "../worker/capability-views";
-import { errorMessage, json, jsonError, listEntries, readJson } from "../worker/http";
+import { ApiError, errorMessage, json, jsonError, listEntries, readJson } from "../worker/http";
 import { checkOpenrouterKey } from "../worker/integrations";
 import { agentFor, deleteAgent, provisionAgent } from "../worker/provisioning";
 import { AGENT_ID, directory } from "../worker/stores";
@@ -170,6 +171,12 @@ async function createAgents(request: Request, env: Env, url: URL): Promise<Respo
     return jsonError(errorMessage(err), 400);
   }
   if (!allowed) return jsonError("at least one email is required", 400);
+  try {
+    if (meta) await requireZdr(metaModels(meta));
+  } catch (err) {
+    if (err instanceof ApiError) return jsonError(err.message, err.status);
+    throw err;
+  }
 
   // The creator administers the agent; with no caller, the first listed address does.
   const newId = AGENT_ID();

@@ -21,11 +21,9 @@ WhatsApp only allows your agent to message you within 24 hours of the last messa
 
 This matters most for reminders and scheduled tasks. A reminder that comes due after the window has closed is not delivered. To keep the window open, we recommend sending your agent at least one message every day. If you rely on reminders a lot, Telegram does not have this rule.
 
-## Some models do not work on WhatsApp
+## Your messages are never used to train AI
 
-Meta does not allow WhatsApp messages to be used to train AI models, so your agent only sends messages to model providers that promise not to train on them. Some models are not available from any such provider, and they do not work on any channel.
-
-If your agent replies in the browser but not on WhatsApp, pick a different model in **Settings** and try again.
+Meta does not allow WhatsApp messages to be used to train AI models. Your agent only sends messages to model providers with zero data retention, which keep no copy and do not train on them, on every channel. So every model you can pick works on WhatsApp.
 
 ## If it stopped working
 

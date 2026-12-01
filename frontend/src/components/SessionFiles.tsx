@@ -17,6 +17,9 @@ import { sheetXlsx } from "@/lib/sheet-xlsx";
 import { SheetGrid } from "./SheetGrid";
 import { formatBytes } from "@/lib/format";
 import { fileUrl, isAudio } from "./chat/files";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
+import { MARKDOWN_COMPONENTS } from "./chat/markdown";
 
 function KindIcon({ a, size = 16 }: { a: Attachment; size?: number }) {
   const props = { size, strokeWidth: 1.75, className: "shrink-0" };
@@ -141,22 +144,27 @@ function Row({
   icon,
   name,
   detail,
+  actions,
 }: {
   active: boolean;
   onClick: () => void;
   icon: React.ReactNode;
   name: string;
   detail: string;
+  /** Small buttons at the row's end, such as its downloads. */
+  actions?: React.ReactNode;
 }) {
   return (
-    <li>
+    <li
+      className={`flex items-center rounded-xl transition ${
+        active ? "bg-field" : "hover:bg-canvas-soft"
+      }`}
+    >
       <button
         type="button"
         onClick={onClick}
         aria-current={active ? "true" : undefined}
-        className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm leading-[1.43] transition ${
-          active ? "bg-field text-ink" : "text-ink hover:bg-canvas-soft"
-        }`}
+        className="text-ink flex min-w-0 flex-1 items-center gap-3 px-3 py-2.5 text-left text-sm leading-[1.43]"
       >
         <span className="text-muted">{icon}</span>
         <span className="min-w-0 flex-1">
@@ -164,7 +172,93 @@ function Row({
           <span className="text-muted tnum block text-xs">{detail}</span>
         </span>
       </button>
+      {actions && (
+        <span className="flex shrink-0 items-center gap-1 pr-2">{actions}</span>
+      )}
     </li>
+  );
+}
+
+const CHIP =
+  "border-hairline text-muted hover:text-ink hover:bg-canvas flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium transition";
+
+/** A list's downloads, condensed for its side-list row: Excel and CSV, or Markdown. */
+function ListDownloads({ list }: { list: UserList }) {
+  if (isSheet(list)) {
+    return (
+      <>
+        <button
+          type="button"
+          onClick={() => void downloadXlsx(list)}
+          title="Excel workbook, with its formulas and summaries"
+          className={CHIP}
+        >
+          <Download size={11} strokeWidth={2} />
+          Excel
+        </button>
+        <a
+          href={listDownload(list).href}
+          download={listDownload(list).name}
+          title="Plain values as CSV"
+          className={CHIP}
+        >
+          CSV
+        </a>
+      </>
+    );
+  }
+  return (
+    <a
+      href={listDownload(list).href}
+      download={listDownload(list).name}
+      title="Download as Markdown"
+      className={CHIP}
+    >
+      <Download size={11} strokeWidth={2} />
+      MD
+    </a>
+  );
+}
+
+/** A doc, read only: its plain text, or its Markdown rendered. */
+function DocPreview({ sessionId, list }: { sessionId: string; list: UserList }) {
+  const [mode, setMode] = useState<"text" | "md">("text");
+  const text = listText(list);
+  const tab = (m: "text" | "md", label: string) => (
+    <button
+      type="button"
+      onClick={() => setMode(m)}
+      aria-pressed={mode === m}
+      className={`rounded-full px-2.5 py-0.5 text-xs font-medium transition ${
+        mode === m ? "bg-canvas text-ink shadow-sm" : "text-muted hover:text-ink"
+      }`}
+    >
+      {label}
+    </button>
+  );
+  return (
+    <div className="relative h-full">
+      <div className="bg-field absolute top-3 right-3 z-10 flex gap-0.5 rounded-full p-0.5">
+        {tab("text", "Text")}
+        {tab("md", "Markdown")}
+      </div>
+      <div className="h-full overflow-auto p-5 md:p-6">
+        {mode === "text" ? (
+          <pre className="text-ink font-mono text-[13px] leading-[1.6] break-words whitespace-pre-wrap">
+            {text}
+          </pre>
+        ) : (
+          <div className="text-ink text-sm leading-[1.6]">
+            <ReactMarkdown
+              remarkPlugins={[remarkGfm]}
+              components={MARKDOWN_COMPONENTS(sessionId)}
+            >
+              {text}
+            </ReactMarkdown>
+          </div>
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -326,7 +420,7 @@ export function SessionFiles({
         >
           <div className="flex items-center justify-between gap-2 px-5 pt-5 pb-3">
             <h2 className="text-ink text-lg font-[650] leading-[1.35]">
-              Files{files ? ` (${count})` : ""}
+              User Lists{files ? ` (${count})` : ""}
             </h2>
             <span className="md:hidden">{closeButton}</span>
           </div>
@@ -346,9 +440,6 @@ export function SessionFiles({
               <>
                 {lists.length > 0 && (
                   <>
-                    <GroupHeading>
-                      Lists · shared by all your agents
-                    </GroupHeading>
                     <ul className="mb-3 space-y-0.5">
                       {lists.map((l) => (
                         <Row
@@ -364,6 +455,7 @@ export function SessionFiles({
                           }
                           name={listFileName(l)}
                           detail={listSize(l)}
+                          actions={<ListDownloads list={l} />}
                         />
                       ))}
                     </ul>
@@ -391,7 +483,13 @@ export function SessionFiles({
         <section
           className={`min-w-0 flex-1 flex-col md:flex ${selected ? "flex" : "hidden"}`}
         >
-          <div className="border-hairline-soft flex items-center gap-2 border-b px-3 py-3 md:px-5">
+          {/* A list has no header on a wide screen: its downloads sit in the side
+              list, and clicking outside closes. A phone keeps it for the way back. */}
+          <div
+            className={`border-hairline-soft flex items-center gap-2 border-b px-3 py-3 md:px-5 ${
+              selectedList ? "md:hidden" : ""
+            }`}
+          >
             {selected && (
               <button
                 onClick={() => setSelectedId(null)}
@@ -412,7 +510,7 @@ export function SessionFiles({
                 <div className="text-muted tnum text-xs">
                   {selectedFile
                     ? formatBytes(selectedFile.bytes)
-                    : `${listSize(selectedList!)} · shared by all your agents`}
+                    : listSize(selectedList!)}
                 </div>
               )}
             </div>
@@ -469,11 +567,11 @@ export function SessionFiles({
                 }
               />
             ) : selectedList ? (
-              <div className="h-full overflow-auto p-5 md:p-6">
-                <pre className="text-ink font-mono text-[13px] leading-[1.6] break-words whitespace-pre-wrap">
-                  {listText(selectedList)}
-                </pre>
-              </div>
+              <DocPreview
+                key={selectedList.id}
+                sessionId={sessionId}
+                list={selectedList}
+              />
             ) : (
               <Notice>Choose a file to preview it.</Notice>
             )}

@@ -184,18 +184,18 @@ describe("validating a patch", () => {
   });
 
   it("refuses a field_options menu that is empty, unset, or bare ids", () => {
-    for (const menu of [[], null, ["openai/gpt-audio"]]) {
+    for (const menu of [[], null, ["google/gemini-3.8-flash-tts"]]) {
       expect(() => validateSettingsPatch({ field_options: { voice_model: menu } }, {})).toThrow();
     }
   });
 
   it("names each model on a menu, the id standing in for a missing label", () => {
     const next = validateSettingsPatch(
-      { field_options: { voice_model: [{ id: "openai/gpt-audio" }, { id: "openai/gpt-audio" }] } },
+      { field_options: { voice_model: [{ id: "google/gemini-3.8-flash-tts" }, { id: "google/gemini-3.8-flash-tts" }] } },
       {}
     );
     expect(next.field_options).toEqual({
-      voice_model: [{ id: "openai/gpt-audio", label: "openai/gpt-audio" }],
+      voice_model: [{ id: "google/gemini-3.8-flash-tts", label: "google/gemini-3.8-flash-tts" }],
     });
   });
 
@@ -204,7 +204,7 @@ describe("validating a patch", () => {
       ...SHIPPED,
       field_options: {
         image_model: SHIPPED.field_options.image_model,
-        voice_model: ["openai/gpt-audio"],
+        voice_model: ["google/gemini-3.8-flash-tts"],
       },
     } as never;
     expect(missingSettings(stored)).toEqual([
@@ -502,7 +502,7 @@ describe("a setting the owner changed is the one enforced", () => {
 
   it("offers the voice models the owner listed, under the names given", async () => {
     await patch({
-      field_options: { voice_model: [{ id: "openai/gpt-audio", label: "Owner's voice" }] },
+      field_options: { voice_model: [{ id: "google/gemini-3.8-flash-tts", label: "Owner's voice" }] },
     });
     const res = await SELF.fetch(
       `${BASE}/api/agents/catalog`,
@@ -515,7 +515,7 @@ describe("a setting the owner changed is the one enforced", () => {
       }[];
     }>();
     const field = body.capabilities.flatMap((c) => c.fields).find((f) => f.key === "voice_model");
-    expect(field?.options).toEqual([{ value: "openai/gpt-audio", label: "Owner's voice" }]);
+    expect(field?.options).toEqual([{ value: "google/gemini-3.8-flash-tts", label: "Owner's voice" }]);
   });
 
   it("quotes the owner's own upload ceilings in the capability note", async () => {

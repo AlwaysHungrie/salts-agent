@@ -885,7 +885,9 @@ export function SheetGrid({
       ? "Saving…"
       : notice
         ? notice
-        : `${sheet.rows.length} ${sheet.rows.length === 1 ? "row" : "rows"}${n !== sheet.rows.length ? ` · ${n} shown` : ""}`;
+        : n !== sheet.rows.length
+          ? `${n} of ${sheet.rows.length} shown`
+          : "";
 
   return (
     <div className="flex h-full min-h-0 flex-col text-[13px]">
@@ -992,7 +994,7 @@ export function SheetGrid({
             </tr>
             {/* Row 1: the column names. */}
             <tr style={{ height: ROW_H }}>
-              <th className="border-hairline bg-canvas-soft text-muted sticky left-0 z-30 border-r border-b text-[11px] font-normal" style={{ top: ROW_H }}>
+              <th className="border-hairline bg-canvas-soft text-muted tnum sticky left-0 z-30 border-r border-b text-center text-[11px] font-normal" style={{ top: ROW_H }}>
                 1
               </th>
               {cols.map((c, i) => {
@@ -1240,7 +1242,8 @@ export function SheetGrid({
         <SummaryAdder onAdd={saveSummary} />
       </div>
 
-      {/* Status bar. */}
+      {/* Status bar: only while it has something to say. */}
+      {(status || stats) && (
       <div className="border-hairline-soft bg-canvas-soft flex items-center gap-4 border-t px-3 py-1 text-xs">
         <span
           role="status"
@@ -1262,6 +1265,7 @@ export function SheetGrid({
           </span>
         )}
       </div>
+      )}
 
       {menu && (
         <MenuLayer onClose={() => setMenu(null)} x={menu.x} y={menu.y} alignRight={menu.kind !== "cell"}>

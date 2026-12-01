@@ -35,16 +35,18 @@ export type ContentPart = { type?: string; text?: string; cache_control?: { type
 export type ChatRequestBody = {
   model?: string;
   usage?: { include?: boolean };
-  provider?: { data_collection?: "allow" | "deny"; quantizations?: string[] };
+  provider?: { data_collection?: "allow" | "deny"; zdr?: boolean; quantizations?: string[] };
   messages?: { role?: string; content?: string | ContentPart[] }[];
 };
 
 /**
- * The provider rule on every OpenRouter call: only hosts that do not train on prompts.
+ * The provider rule on every OpenRouter call: only Zero Data Retention endpoints, which
+ * neither train on nor keep prompts, and never one that collects data for training. A
+ * model with no such endpoint is refused by OpenRouter, and when saved (`src/zdr.ts`).
  * Google's Limited Use policy bars Workspace data (Calendar events) from reaching models
  * that train on it, and WhatsApp content is barred by Meta's terms.
  */
-export const NO_TRAIN = { data_collection: "deny" } as const;
+export const NO_TRAIN = { data_collection: "deny", zdr: true } as const;
 
 /** Anthropic's five-minute cache, the only kind a breakpoint here asks for. */
 export const CACHE_CONTROL = { type: "ephemeral" } as const;
@@ -57,7 +59,7 @@ const FP8_ONLY = "z-ai/";
 
 /**
  * Add what the AI SDK does not send: `usage.include` for the real cost, the Anthropic
- * cache breakpoint, the no-training provider rule, and fp8 hosts for GLM.
+ * cache breakpoint, the zero-data-retention provider rule, and fp8 hosts for GLM.
  */
 export function prepareOpenRouterRequest(init: RequestInit | undefined): RequestInit | undefined {
   if (!init || typeof init.body !== "string") return init;

@@ -30,7 +30,7 @@ const config = (patch: Partial<Config> = {}): Config => ({
 let kept: Map<string, string>;
 
 const ctx = {
-  config: config({ cap_youtube: 1, youtube_model: "google/gemini-2.5-flash-lite" }),
+  config: config({ cap_youtube: 1, youtube_model: "google/gemini-3.5-flash-lite" }),
   openrouterKey: "or-key",
   documents: async () => [...kept].map(([name, text]) => ({ name, text })),
   saveFile: async (bytes: ArrayBuffer, name: string) => {
@@ -148,7 +148,7 @@ describe("the YouTube capability", () => {
       .find((c) => c.id === "youtube")!
       .fields.find((f) => f.key === "youtube_model")!;
     expect(field.options![0]).toEqual({ value: "", label: "None" });
-    expect(field.options![1].value).toBe("google/gemini-2.5-flash-lite");
+    expect(field.options![1].value).toBe("google/gemini-3.5-flash-lite");
   });
 
   it("starts new agents with no fallback", () => {
@@ -207,7 +207,7 @@ describe("youtube_summary", () => {
     expect(result.content).toContain("Title: Neural networks");
     // Watched, not read: there is no transcript to keep.
     expect(kept.size).toBe(0);
-    expect(openrouterCall(calls).model).toBe("google/gemini-2.5-flash-lite");
+    expect(openrouterCall(calls).model).toBe("google/gemini-3.5-flash-lite");
     expect(JSON.stringify(openrouterCall(calls).messages[0].content)).toContain(
       '"video_url":{"url":"https://www.youtube.com/watch?v=aircAruvnKk"}'
     );

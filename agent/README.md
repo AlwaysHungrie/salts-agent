@@ -14,9 +14,20 @@ false for a model that cannot be sent an image, and leaving it out means it can;
 the one thing that cannot be looked up, and getting it wrong means a photo fails at the
 provider instead of at the upload.
 
-Meta settings may go further and name any OpenRouter id at all, with its own answer to
-the same question and an optional `label` (which carries nicknames the same way) — see
-the model list in that dialog.
+Meta settings may go further and name any OpenRouter id with a Zero Data Retention
+endpoint, with its own answer to the same question and an optional `label` (which carries
+nicknames the same way) — see the model list in that dialog.
+
+### Zero Data Retention only
+
+Every OpenRouter call carries `provider: { data_collection: "deny", zdr: true }`
+(`NO_TRAIN` in `src/openrouter.ts`), so OpenRouter routes only to endpoints that keep no
+prompt and train on none, whichever key pays. A model with no such endpoint is refused
+when it is saved — in a config or meta patch, at agent or fleet creation, and in the
+deployment settings — against OpenRouter's public list
+(`GET https://openrouter.ai/api/v1/endpoints/zdr`, cached an hour per isolate; see
+`src/zdr.ts`). A save naming a model while that list cannot be read answers 503. A model
+saved before the rule fails at the call, and the chat says to pick another.
 
 ## Deployment settings
 
@@ -492,7 +503,7 @@ that page renders, so a new capability needs no frontend change.
 | Image input | a multimodal model | — |
 | Image generation | an OpenRouter image model (one that takes image input, to edit images by id via `image_ids`) | `generate_image` |
 | Audio input | a transcription model | `transcribe_audio` |
-| Voice notes | a voice model; Telegram or WhatsApp | `send_voice_note` |
+| Voice notes | a text-to-speech model (OpenRouter `/audio/speech`, `pcm` output); Telegram or WhatsApp | `send_voice_note` |
 | Schedule tasks | — | `schedule_task`, `list_scheduled_tasks`, `cancel_scheduled_task` |
 | Telegram | bot token (the username is read from Telegram on save), whitelists | — |
 | WhatsApp | a Meta app and number ([docs/whatsapp-setup.md](../docs/whatsapp-setup.md)) | — |

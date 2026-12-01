@@ -649,70 +649,25 @@ const FILTER_PARAMS = {
 
 const str = (v: unknown, fallback = "") => (typeof v === "string" ? v : fallback);
 
-/** What the speaking model is told, so it reads the words instead of replying to them. */
-const SPEAK_PROMPT =
-  "You are a text-to-speech voice. Read the user's message aloud exactly as written, in its own language. Do not answer it, introduce it, or add a word of your own.";
+/** The voice a voice note is spoken in: one of Gemini's text-to-speech voices. */
+const SPEAKING_VOICE = "Kore";
+
+/** Opus encodes only these rates, so a speech model answering at another is refused. */
+const OPUS_RATES = new Set([8000, 12000, 16000, 24000, 48000]);
 
 /**
- * Collect a streamed spoken answer: base64 16-bit little-endian PCM chunks, complete only
- * at stream end. A mid-stream error is thrown so the model can explain the missing note.
+ * Read a speech answer: raw 16-bit little-endian mono PCM, at the rate its content type
+ * names (`audio/pcm;rate=24000;channels=1`), or `VOICE_SAMPLE_RATE` when it names none.
  */
-async function spokenSamples(res: Response): Promise<Int16Array> {
-  const body = res.body;
-  if (!body) throw new Error("the voice model sent no stream");
-  const reader = body.getReader();
-  const decoder = new TextDecoder();
-  const chunks: Uint8Array[] = [];
-  let buffered = "";
-  let bytes = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    buffered += done ? "" : decoder.decode(value, { stream: true });
-    // Only whole lines can be parsed; whatever follows the last newline is the start
-    // of one and waits for the rest of it.
-    const lines = buffered.split("\n");
-    buffered = done ? "" : (lines.pop() ?? "");
-    for (const line of lines) {
-      const trimmed = line.trim();
-      if (!trimmed.startsWith("data:")) continue;
-      const payload = trimmed.slice(5).trim();
-      if (payload === "" || payload === "[DONE]") continue;
-      let event: {
-        error?: { message?: string };
-        choices?: { delta?: { audio?: { data?: string } } }[];
-      };
-      try {
-        event = JSON.parse(payload);
-      } catch {
-        // OpenRouter sends keep-alive comments and the odd non-JSON line; neither is
-        // audio and neither is a failure.
-        continue;
-      }
-      if (event.error) throw new Error(event.error.message ?? "the voice model failed mid-stream");
-      const data = event.choices?.[0]?.delta?.audio?.data;
-      if (!data) continue;
-      const decoded = base64Bytes(data);
-      bytes += decoded.length;
-      chunks.push(decoded);
-    }
-    if (done) break;
-  }
-  const pcm = new Uint8Array(bytes);
-  let at = 0;
-  for (const chunk of chunks) {
-    pcm.set(chunk, at);
-    at += chunk.length;
-  }
+async function spokenSamples(res: Response): Promise<{ pcm: Int16Array; rate: number }> {
+  const type = res.headers.get("content-type") ?? "";
+  const rate = Number(/rate=(\d+)/.exec(type)?.[1] ?? VOICE_SAMPLE_RATE);
+  if (!OPUS_RATES.has(rate))
+    throw new Error(`the voice model spoke at ${rate} Hz, which a voice note cannot carry`);
+  const bytes = await res.arrayBuffer();
   // An odd trailing byte is half a sample and belongs to nothing; `Int16Array` cannot
   // hold it either.
-  return new Int16Array(pcm.buffer, 0, Math.floor(bytes / 2));
-}
-
-function base64Bytes(base64: string): Uint8Array {
-  const binary = atob(base64);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-  return bytes;
+  return { pcm: new Int16Array(bytes, 0, Math.floor(bytes.byteLength / 2)), rate };
 }
 
 /** Rough HTML-to-text: enough for a model to read a page, cheap enough for a Worker. */
@@ -1280,7 +1235,9 @@ export const TOOLS: ToolSpec[] = [
           `that is ${text.length} characters to say aloud; keep a voice note under ${spokenLimit}`
         );
       }
-      const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+      // A text-to-speech model reads `input` as written. `pcm` is the one format every
+      // provider behind it offers; `pcm16ToOggOpus` packs it into what chat apps play.
+      const res = await fetch("https://openrouter.ai/api/v1/audio/speech", {
         method: "POST",
         headers: {
           Authorization: `Bearer ${ctx.openrouterKey}`,
@@ -1289,23 +1246,16 @@ export const TOOLS: ToolSpec[] = [
         body: JSON.stringify({
           provider: NO_TRAIN,
           model: ctx.config.voice_model,
-          // OpenRouter's rules: audio output requires `stream`, and streams only offer `pcm16`,
-          // which `pcm16ToOggOpus` packs into the Ogg Opus chat apps play.
-          stream: true,
-          modalities: ["text", "audio"],
-          audio: { voice: "alloy", format: "pcm16" },
-          // These models answer rather than read, so this keeps the note from being a reply to its text.
-          messages: [
-            { role: "system", content: SPEAK_PROMPT },
-            { role: "user", content: text },
-          ],
+          input: text,
+          voice: SPEAKING_VOICE,
+          response_format: "pcm",
         }),
       });
       if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
-      const pcm = await spokenSamples(res);
+      const { pcm, rate } = await spokenSamples(res);
       if (pcm.length === 0)
         return "The voice model returned no audio. Try a different voice model.";
-      return await ctx.sendVoiceNote(pcm16ToOggOpus(pcm, VOICE_SAMPLE_RATE));
+      return await ctx.sendVoiceNote(pcm16ToOggOpus(pcm, rate));
     },
   },
   {

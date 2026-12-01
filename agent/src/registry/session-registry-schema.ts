@@ -345,4 +345,27 @@ export const SESSION_REGISTRY_MIGRATIONS: readonly Migration[] = [
       addColumnIfMissing(sql, "config", `time_zone TEXT NOT NULL DEFAULT ''`);
     },
   },
+  {
+    name: "zero data retention models",
+    up: (sql) => {
+      // Every call now asks OpenRouter for Zero Data Retention endpoints only, and these
+      // menu models have none: each moves to the nearest one that does. The voice models
+      // spoke through chat completions, so any of them becomes a text-to-speech model.
+      for (const [column, from, to] of ZDR_REPLACEMENTS) {
+        sql.exec(`UPDATE config SET ${column} = ? WHERE ${column} = ?`, to, from);
+      }
+    },
+  },
+];
+
+/** Retired menu models, each with its Zero Data Retention replacement, by config column. */
+export const ZDR_REPLACEMENTS: readonly (readonly [string, string, string])[] = [
+  ["transcription_model", "google/gemini-2.5-flash-lite", "google/gemini-3.5-flash-lite"],
+  ["transcription_model", "openai/gpt-audio-mini", "google/gemini-3.5-flash-lite"],
+  ["voice_model", "openai/gpt-audio-mini", "google/gemini-3.8-flash-lite-tts"],
+  ["voice_model", "openai/gpt-audio", "google/gemini-3.8-flash-tts"],
+  ["youtube_model", "google/gemini-2.5-flash-lite", "google/gemini-3.5-flash-lite"],
+  ["youtube_model", "google/gemini-2.5-flash", "google/gemini-3.8-flash"],
+  ["image_model", "openai/gpt-5-image-mini", "google/gemini-3.1-flash-image"],
+  ["image_model", "openai/gpt-5-image", "google/gemini-3.1-flash-image"],
 ];

@@ -31,6 +31,9 @@ export function reportable(error: unknown, session: string): string {
   if (/Type validation failed|invalid_union|Invalid input/i.test(raw)) {
     return "The provider sent back a response this client could not read.";
   }
+  if (/data policy|zero data retention/i.test(raw)) {
+    return "This model has no zero data retention provider, so it cannot be used. Pick another model.";
+  }
   if (/rate.?limit|429/i.test(raw)) return "The provider is rate limiting this key.";
   if (/credit|quota|402/i.test(raw)) return "The provider rejected the call for credits or quota.";
   if (/context length|too large|413/i.test(raw))

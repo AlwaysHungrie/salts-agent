@@ -1,5 +1,13 @@
 import type { Env } from "../env";
-import { forgetCachedSettings, missingSettings, SETTINGS_FIELDS } from "../settings";
+import {
+  forgetCachedSettings,
+  missingSettings,
+  SETTINGS_FIELDS,
+  SettingsError,
+  type StoredSettings,
+  validateSettingsPatch,
+} from "../settings";
+import { NotZdrError, refuseNonZdr, settingsModels, ZdrUnavailableError } from "../zdr";
 import { callerEmail, trustedCaller } from "../worker/auth";
 import { json, jsonError, readJson } from "../worker/http";
 import { PAY_NETWORKS, payerAddress } from "../payments";
@@ -98,6 +106,8 @@ async function handleSettings(request: Request, env: Env): Promise<Response> {
   }
   if (request.method === "PATCH" || request.method === "POST") {
     const body = await request.json().catch(() => undefined);
+    const refused = await refuseNonZdrSettings(body, await dir.storedSettings());
+    if (refused) return refused;
     const saved = await dir.setSettings(body);
     if ("error" in saved) return jsonError(saved.error, 400);
     // The owner who just changed a value must not be served the cached copy.
@@ -105,6 +115,36 @@ async function handleSettings(request: Request, env: Env): Promise<Response> {
     return json({ ...saved, fields: SETTINGS_FIELDS });
   }
   return methodNotAllowed();
+}
+
+/**
+ * Refuse a settings patch naming a model with no Zero Data Retention endpoint. Only the
+ * fields being patched are checked, so a document saved before the rule can be put right
+ * one field at a time. A malformed patch is left for `setSettings` to explain.
+ */
+async function refuseNonZdrSettings(
+  body: unknown,
+  current: StoredSettings
+): Promise<Response | undefined> {
+  if (typeof body !== "object" || body === null) return undefined;
+  let next: StoredSettings;
+  try {
+    next = validateSettingsPatch(body, current);
+  } catch (err) {
+    if (err instanceof SettingsError) return undefined;
+    throw err;
+  }
+  const patched = Object.fromEntries(
+    Object.keys(body).map((key) => [key, next[key as keyof StoredSettings]])
+  ) as StoredSettings;
+  try {
+    await refuseNonZdr(settingsModels(patched));
+  } catch (err) {
+    if (err instanceof NotZdrError) return jsonError(err.message, 400);
+    if (err instanceof ZdrUnavailableError) return jsonError(err.message, 503);
+    throw err;
+  }
+  return undefined;
 }
 
 /**

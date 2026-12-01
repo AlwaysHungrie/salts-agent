@@ -36,7 +36,7 @@ type Body = {
   model?: string;
   stream?: boolean;
   usage?: { include?: boolean };
-  provider?: { data_collection?: string; quantizations?: string[] };
+  provider?: { data_collection?: string; zdr?: boolean; quantizations?: string[] };
   messages?: { role?: string; content?: string | ContentPart[] }[];
 };
 
@@ -170,24 +170,44 @@ describe("prepareOpenRouterRequest", () => {
     expect(body.messages?.[3]?.content).toBe("a long workbook map");
   });
 
-  it("forbids providers that train on the data, on every request", () => {
-    // Google's Limited Use policy (Calendar) and Meta's terms (WhatsApp) both bar it.
-    expect(prepared(anthropic({ model: "vendor/model" })).provider?.data_collection).toBe("deny");
-    expect(prepared(anthropic()).provider?.data_collection).toBe("deny");
+  it("asks for zero data retention providers that never train, on every request", () => {
+    // Google's Limited Use policy (Calendar) and Meta's terms (WhatsApp) both bar training.
+    expect(prepared(anthropic({ model: "vendor/model" })).provider).toMatchObject({
+      data_collection: "deny",
+      zdr: true,
+    });
+    expect(prepared(anthropic()).provider).toMatchObject({ data_collection: "deny", zdr: true });
     expect(prepared({ model: "deepseek/deepseek-v4-flash", messages: [] }).provider).toEqual({
       data_collection: "deny",
+      zdr: true,
     });
+  });
+
+  it("overrides a body that asked to allow data collection or retention", () => {
+    const loose = {
+      model: "vendor/model",
+      messages: [],
+      provider: { data_collection: "allow" as const, zdr: false },
+    };
+    expect(prepared(loose as Body).provider).toEqual({ data_collection: "deny", zdr: true });
   });
 
   it("pins even a body that needed nothing else", () => {
     const ready: Body = { model: "vendor/model", messages: [], usage: { include: true } };
     const init = prepareOpenRouterRequest(request(ready));
-    expect((JSON.parse(init?.body as string) as Body).provider?.data_collection).toBe("deny");
+    expect((JSON.parse(init?.body as string) as Body).provider).toEqual({
+      data_collection: "deny",
+      zdr: true,
+    });
   });
 
   it("sends GLM only to fp8 hosts, as well as to no-training ones", () => {
     const glm: Body = { model: "z-ai/glm-5.3", messages: [], usage: { include: true } };
-    expect(prepared(glm).provider).toEqual({ data_collection: "deny", quantizations: ["fp8"] });
+    expect(prepared(glm).provider).toEqual({
+      data_collection: "deny",
+      zdr: true,
+      quantizations: ["fp8"],
+    });
     expect(prepared(anthropic()).provider?.quantizations).toBeUndefined();
   });
 
