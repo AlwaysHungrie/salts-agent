@@ -836,3 +836,85 @@ describe("the sheet tools", () => {
     );
   });
 });
+
+describe("the user's own edits from the sheet grid", () => {
+  const ROW = { date: "2026-11-23", product: "diary", qty: 3, price: 150, courier: 60 };
+
+  it("removes, changes and adds in one go, and answers with the sheet evaluated", async () => {
+    const lists = listsOf();
+    await salesSheet(lists);
+    const { rows } = await lists.addRows("Sales", [ROW, { ...ROW, product: "pen" }], SHEET);
+    const id = (await lists.index())[0].id;
+
+    const list = await lists.editSheet(
+      id,
+      {
+        remove: [rows[1].id],
+        update: [{ id: rows[0].id, values: { qty: 4 } }],
+        add: [{ ...ROW, date: "2026-11-24", qty: 1 }],
+      },
+      SHEET
+    );
+    expect(list.kind).toBe("sheet");
+    expect(list.sheet!.rows.map((r) => [r.values.qty, r.values.profit])).toEqual([
+      [4, 4 * 150 - 60],
+      [1, 150 - 60],
+    ]);
+    // An update leaves the columns it does not name as they were.
+    expect(list.sheet!.rows[0].values.product).toBe("diary");
+  });
+
+  it("is all or none, naming every problem", async () => {
+    const lists = listsOf();
+    await salesSheet(lists);
+    const { rows } = await lists.addRows("Sales", [ROW], SHEET);
+    const id = (await lists.index())[0].id;
+    await refused(
+      lists,
+      (o) =>
+        o.editSheet(
+          id,
+          {
+            remove: [rows[0].id],
+            add: [{ date: "2026-11-24", product: "pen", qty: "two", price: 20 }],
+          },
+          SHEET
+        ),
+      /nothing was changed:\nnew row 1: qty must be a plain number/
+    );
+    await refused(
+      lists,
+      (o) => o.editSheet(id, { update: [{ id: rows[0].id, values: { profit: 1 } }] }, SHEET),
+      /profit is computed/
+    );
+    await refused(
+      lists,
+      (o) =>
+        o.editSheet(
+          id,
+          { remove: [rows[0].id], update: [{ id: rows[0].id, values: { qty: 1 } }] },
+          SHEET
+        ),
+      /no longer on the sheet/
+    );
+    // Nothing above landed: the row is still there, as it was.
+    const page = await lists.readSheet("Sales", {}, SHEET);
+    expect(page.rows.map((r) => r.values.qty)).toEqual([3]);
+  });
+
+  it("keeps to the row limit and refuses a doc or a missing list", async () => {
+    const lists = listsOf();
+    await salesSheet(lists);
+    await lists.create("Groceries", "", LIMITS);
+    const [groceries, sales] = [...(await lists.index())].sort((a, b) =>
+      a.name.localeCompare(b.name)
+    );
+    await refused(
+      lists,
+      (o) => o.editSheet(sales.id, { add: Array(SHEET.rows + 1).fill(ROW) }, SHEET),
+      /row limit/
+    );
+    await refused(lists, (o) => o.editSheet(groceries.id, { add: [ROW] }, SHEET), /not a sheet/);
+    await refused(lists, (o) => o.editSheet(99_999, { add: [ROW] }, SHEET), /no longer exists/);
+  });
+});

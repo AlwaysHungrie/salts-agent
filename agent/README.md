@@ -534,6 +534,12 @@ until `lists_context_chars` is spent, then only its name and row count. Sheet ce
 `max_user_lists`. A sheet at the shipped limits (5,000 rows × 30 columns) evaluates in
 about 1.2 s; `test/sheet-cpu.test.ts` guards it.
 
+The user edits sheets from the Files dialog's grid through
+`POST /agents/session-agent/{sessionId}/lists/{listId}/rows` with `{ add, update, remove }`:
+`UserLists.editSheet` applies all three in one transaction, checked like the tools' writes,
+and answers with the sheet evaluated (400 with the problems when refused). Off while User
+lists is off; guests cannot reach it.
+
 **Google Calendar** connects one Google account per agent over OAuth (PKCE, offline
 access) and calls the Calendar REST API with its token. Google takes neither CIMD nor
 dynamic registration, so the deployment holds one OAuth client: create a **Web

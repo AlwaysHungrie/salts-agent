@@ -11,7 +11,9 @@ import {
   Table2,
   X,
 } from "lucide-react";
-import type { Attachment, SheetCell, SheetView, UserList } from "@/lib/agent";
+import type { Attachment, UserList } from "@/lib/agent";
+import { sheetCsv } from "@/lib/sheet-grid";
+import { SheetGrid } from "./SheetGrid";
 import { formatBytes } from "@/lib/format";
 import { fileUrl, isAudio } from "./chat/files";
 
@@ -86,6 +88,18 @@ const isSheet = (list: UserList) => list.kind === "sheet" && !!list.sheet;
 const listFileName = (list: UserList) =>
   isSheet(list) ? list.name : `${list.name}.md`;
 
+/** What a list's download holds: a doc as Markdown, a sheet as CSV. */
+const listDownload = (list: UserList) =>
+  isSheet(list)
+    ? {
+        href: `data:text/csv;charset=utf-8,${encodeURIComponent(sheetCsv(list.sheet!))}`,
+        name: `${list.name}.csv`,
+      }
+    : {
+        href: `data:text/markdown;charset=utf-8,${encodeURIComponent(listText(list))}`,
+        name: listFileName(list),
+      };
+
 const entries = (n: number) => `${n} ${n === 1 ? "entry" : "entries"}`;
 
 /** How many entries a doc holds, or rows a sheet. */
@@ -93,85 +107,6 @@ const listSize = (list: UserList) =>
   isSheet(list)
     ? `${list.sheet!.rows.length} ${list.sheet!.rows.length === 1 ? "row" : "rows"}`
     : entries(list.items.length);
-
-const cellText = (v: SheetCell) => (v === null ? "" : String(v));
-
-/**
- * A sheet, read-only: its summaries, then a table of every row. Computed columns are
- * marked with ƒ and a tint; evaluation errors show as they are.
- */
-function SheetPreview({ list }: { list: UserList }) {
-  const sheet: SheetView = list.sheet!;
-  return (
-    <div className="h-full overflow-auto p-5 md:p-6">
-      {list.description && (
-        <p className="text-muted mb-4 text-sm leading-[1.43]">
-          {list.description}
-        </p>
-      )}
-      {sheet.summaries.length > 0 && (
-        <dl className="mb-5 flex flex-wrap gap-2">
-          {sheet.summaries.map((s) => (
-            <div
-              key={s.name}
-              title={`= ${s.formula}`}
-              className="border-hairline rounded-xl border px-3 py-2"
-            >
-              <dt className="text-muted text-xs">{s.name}</dt>
-              <dd className="text-ink tnum text-sm font-semibold">
-                {cellText(s.value)}
-              </dd>
-            </div>
-          ))}
-        </dl>
-      )}
-      {sheet.rows.length === 0 ? (
-        <p className="text-muted text-sm">No rows yet.</p>
-      ) : (
-        <table className="text-ink w-full border-collapse text-[13px] leading-[1.5]">
-          <thead>
-            <tr>
-              {sheet.columns.map((c) => (
-                <th
-                  key={c.name}
-                  scope="col"
-                  title={c.formula !== undefined ? `= ${c.formula}` : c.type}
-                  className={`border-hairline-soft text-muted border-b px-2.5 py-1.5 text-left text-xs font-medium whitespace-nowrap ${
-                    c.formula !== undefined ? "bg-canvas-soft italic" : ""
-                  }`}
-                >
-                  {c.formula !== undefined && (
-                    <span aria-label="computed">ƒ </span>
-                  )}
-                  {c.name}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {sheet.rows.map((r) => (
-              <tr key={r.id}>
-                {sheet.columns.map((c) => {
-                  const v = r.values[c.name] ?? null;
-                  return (
-                    <td
-                      key={c.name}
-                      className={`border-hairline-soft border-b px-2.5 py-1.5 whitespace-nowrap ${
-                        typeof v === "number" ? "tnum text-right" : ""
-                      } ${c.formula !== undefined ? "bg-canvas-soft" : ""}`}
-                    >
-                      {cellText(v)}
-                    </td>
-                  );
-                })}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
-    </div>
-  );
-}
 
 const ICON = { size: 16, strokeWidth: 1.75, className: "shrink-0" };
 
@@ -300,7 +235,7 @@ function useFilesAndLists(sessionId: string) {
     };
   }, [sessionId]);
 
-  return { files, lists, failed, first };
+  return { files, lists, setLists, failed, first };
 }
 
 /**
@@ -316,7 +251,7 @@ export function SessionFiles({
   sessionId: string;
   onClose: () => void;
 }) {
-  const { files, lists, failed, first } = useFilesAndLists(sessionId);
+  const { files, lists, setLists, failed, first } = useFilesAndLists(sessionId);
   // A file's id, or `list:<id>` for a list.
   const [selectedId, setSelectedId] = useState<string | null>(null);
   // A wide screen has room for both, so it opens on the first entry.
@@ -465,14 +400,14 @@ export function SessionFiles({
                 </div>
               )}
             </div>
-            {selected && !(selectedList && isSheet(selectedList)) && (
+            {selected && (
               <a
                 href={
                   selectedFile
                     ? fileUrl(sessionId, selectedFile.id)
-                    : `data:text/markdown;charset=utf-8,${encodeURIComponent(listText(selectedList!))}`
+                    : listDownload(selectedList!).href
                 }
-                download={selectedFile?.name ?? listFileName(selectedList!)}
+                download={selectedFile?.name ?? listDownload(selectedList!).name}
                 className="border-hairline text-ink hover:bg-canvas-soft flex shrink-0 items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-sm font-medium transition"
               >
                 <Download size={14} strokeWidth={1.75} />
@@ -489,7 +424,14 @@ export function SessionFiles({
                 file={selectedFile}
               />
             ) : selectedList && isSheet(selectedList) ? (
-              <SheetPreview list={selectedList} />
+              <SheetGrid
+                key={selectedList.id}
+                sessionId={sessionId}
+                list={selectedList}
+                onSaved={(saved) =>
+                  setLists((ls) => ls.map((l) => (l.id === saved.id ? saved : l)))
+                }
+              />
             ) : selectedList ? (
               <div className="h-full overflow-auto p-5 md:p-6">
                 <pre className="text-ink font-mono text-[13px] leading-[1.6] break-words whitespace-pre-wrap">

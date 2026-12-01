@@ -1932,7 +1932,11 @@ function summaryLine(summaries: SummaryValue[]): string {
 
 /** The deployment's ceilings on the user's sheets. */
 function sheetLimits(ctx: ToolContext): SheetLimits {
-  const s = ctx.settings;
+  return sheetLimitsOf(ctx.settings);
+}
+
+/** The sheet ceilings in a settings document. */
+export function sheetLimitsOf(s: ToolContext["settings"]): SheetLimits {
   return {
     columns: s.max_sheet_columns,
     rows: s.max_sheet_rows,

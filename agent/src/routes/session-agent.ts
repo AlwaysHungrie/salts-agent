@@ -297,6 +297,38 @@ const listLists = createRoute({
   },
 });
 
+const editSheet = createRoute({
+  method: "post",
+  path: "/agents/session-agent/{sessionId}/lists/{listId}/rows",
+  tags: ["Files"],
+  summary: "Edit a sheet's rows",
+  description:
+    "Remove, change and add rows on one of the owner's sheets in one go, all or none, checked like the agent's own writes: values are keyed by column name, computed columns cannot be set, and an update leaves the columns it does not name as they are. Answers with the sheet as it now is. A refused edit answers 400 with what was wrong; while User lists is off there is no such route.",
+  middleware,
+  request: {
+    params: SessionParams.extend({
+      listId: z.string().openapi({ param: { name: "listId", in: "path" } }),
+    }),
+    body: {
+      required: true,
+      content: {
+        "application/json": {
+          schema: z
+            .object({
+              add: z.array(z.record(z.string(), z.unknown())).optional(),
+              update: z
+                .array(z.object({ id: z.number(), values: z.record(z.string(), z.unknown()) }))
+                .optional(),
+              remove: z.array(z.number()).optional(),
+            })
+            .openapi({ example: { update: [{ id: 3, values: { qty: 4 } }] } }),
+        },
+      },
+    },
+  },
+  responses: { 200: jsonOf(withMeta({ list: UserListSchema })), ...refusals(400, 404) },
+});
+
 const listTasks = createRoute({
   method: "get",
   path: "/agents/session-agent/{sessionId}/tasks",
@@ -358,6 +390,7 @@ export function sessionAgentRoutes(app: ApiApp) {
     thumbnail,
     removeFile,
     listLists,
+    editSheet,
     listTasks,
     cancelTask,
   ]) {

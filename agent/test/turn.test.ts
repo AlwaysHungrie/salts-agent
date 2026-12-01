@@ -1528,6 +1528,46 @@ describe("what the agent is told it can reach", () => {
     expect(await lists()).toMatchObject({ enabled: true, lists: [{ name: "Groceries" }] });
   });
 
+  it("lets the user edit a sheet's rows, only while User lists is on", async () => {
+    const { sessionId, email, agentId } = await chatFixture();
+    const lists = env.UserLists.get(env.UserLists.idFromName(email));
+    await lists.create(
+      "Sales",
+      "",
+      { lists: 5, items: 5, chars: 100 },
+      "sheet",
+      [
+        { name: "qty", type: "number" },
+        { name: "price", type: "number" },
+        { name: "total", type: "number", formula: "qty * price" },
+      ],
+      { columns: 10, rows: 10, summaries: 3, formula_chars: 100, cell_chars: 50, page_rows: 10 }
+    );
+    const id = (await lists.index())[0].id;
+    const edit = (body: unknown) =>
+      SELF.fetch(
+        `${BASE}/agents/session-agent/${sessionId}/lists/${id}/rows`,
+        as(email, { method: "POST", body: JSON.stringify(body) })
+      );
+
+    expect((await edit({ add: [{ qty: 2, price: 5 }] })).status).toBe(404);
+
+    await SELF.fetch(
+      `${BASE}/api/agents/${agentId}/config`,
+      as(email, { method: "PATCH", body: JSON.stringify({ cap_user_lists: 1 }) })
+    );
+    const ok = await edit({ add: [{ qty: 2, price: 5 }] });
+    expect(ok.status).toBe(200);
+    const { list } = (await ok.json()) as {
+      list: { sheet: { rows: { values: Record<string, unknown> }[] } };
+    };
+    expect(list.sheet.rows[0].values).toEqual({ qty: 2, price: 5, total: 10 });
+
+    const bad = await edit({ add: [{ qty: "lots" }] });
+    expect(bad.status).toBe(400);
+    expect(((await bad.json()) as { error: string }).error).toContain("qty must be a plain number");
+  });
+
   it("says nothing about reach when no channel is configured", async () => {
     const { sessionId, email } = await chatFixture();
     const token = crypto.randomUUID().slice(0, 8);

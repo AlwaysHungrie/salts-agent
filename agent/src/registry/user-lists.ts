@@ -78,6 +78,13 @@ export type ColumnChange =
   | { op: "set_formula"; column: string; formula: string }
   | { op: "clear_formula"; column: string };
 
+/** The user's edits to a sheet's rows, applied together: removals, changes, additions. */
+export type SheetEdit = {
+  add?: Record<string, unknown>[];
+  update?: { id: number; values: Record<string, unknown> }[];
+  remove?: number[];
+};
+
 /** A summary with its value as the sheet now stands. */
 export type SummaryValue = { name: string; formula: string; value: Cell };
 
@@ -280,18 +287,23 @@ export class UserLists extends DurableObject {
   all(): UserList[] {
     return this.index().map(({ items: _count, detail: _d, ...list }) => {
       if (list.kind !== "sheet") return { ...list, items: this.itemsOf(list.id) };
-      const sheet = this.findSheet(list.name);
-      const { rows, summaries } = this.evaluated(sheet);
-      return {
-        ...list,
-        items: [],
-        sheet: {
-          columns: sheet.columns.map(({ id: _id, ...c }) => c),
-          summaries: sheet.summaries.map((s) => ({ ...s, value: summaries[s.name] ?? null })),
-          rows,
-        },
-      };
+      return this.sheetList(this.findSheet(list.name));
     });
+  }
+
+  /** A sheet as the files view shows it: evaluated, columns without their ids. */
+  private sheetList(sheet: LoadedSheet): UserList {
+    const { columns: _c, summaries: _s, ...list } = sheet.list;
+    const { rows, summaries } = this.evaluated(sheet);
+    return {
+      ...list,
+      items: [],
+      sheet: {
+        columns: sheet.columns.map(({ id: _id, ...c }) => c),
+        summaries: sheet.summaries.map((s) => ({ ...s, value: summaries[s.name] ?? null })),
+        rows,
+      },
+    };
   }
 
   read(name: string): UserList {
@@ -721,6 +733,76 @@ export class UserLists extends DurableObject {
     });
     if (removed > 0) this.touch(sheet.list.id);
     return { removed, summaries: this.summaryValues(sheet) };
+  }
+
+  /**
+   * The user's own edits from the sheet grid: rows removed, changed and added in one
+   * go, all or none. Checked like the model's writes. Returns the sheet as it now is.
+   */
+  editSheet(id: number, edit: SheetEdit, limits: SheetLimits): UserList {
+    this.ensureSchema();
+    const row = this.rows<{ name: string }>(`SELECT name FROM lists WHERE id = ?`, Number(id))[0];
+    if (!row) throw new Error("this list no longer exists");
+    const sheet = this.findSheet(row.name);
+    const add = edit.add ?? [];
+    const update = edit.update ?? [];
+    const remove = new Set((edit.remove ?? []).map(Number));
+    if (!Array.isArray(add) || !Array.isArray(update)) throw new Error("add and update are arrays");
+    const stored = new Map(this.storedRows(sheet.list.id).map((r) => [r.id, r]));
+    const missing = update
+      .filter((u) => !stored.has(Number(u?.id)) || remove.has(Number(u?.id)))
+      .map((u) => `#${u?.id}`);
+    if (missing.length) {
+      throw new Error(`row ${missing.join(", ")} is no longer on the sheet; nothing was changed`);
+    }
+    const removing = [...remove].filter((r) => stored.has(r)).length;
+    if (stored.size - removing + add.length > limits.rows) {
+      throw new Error(`the sheet would pass its ${limits.rows} row limit; nothing was added`);
+    }
+    const { problems, data } = this.checkRows(
+      sheet.columns,
+      [
+        ...update.map((u) => ({
+          label: `row #${u.id}`,
+          values: u.values,
+          base: stored.get(Number(u.id))!.data,
+        })),
+        ...add.map((values, i) => ({ label: `new row ${i + 1}`, values })),
+      ],
+      limits
+    );
+    if (problems.length) {
+      throw new Error(
+        `nothing was changed:\n${problems.slice(0, 8).join("\n")}${problems.length > 8 ? `\n…and ${problems.length - 8} more` : ""}`
+      );
+    }
+    const now = Date.now();
+    this.ctx.storage.transactionSync(() => {
+      for (const r of remove) {
+        this.ctx.storage.sql.exec(
+          `DELETE FROM sheet_rows WHERE id = ? AND list_id = ?`,
+          r,
+          sheet.list.id
+        );
+      }
+      update.forEach((u, i) =>
+        this.ctx.storage.sql.exec(
+          `UPDATE sheet_rows SET data = ? WHERE id = ?`,
+          JSON.stringify(data[i]),
+          Number(u.id)
+        )
+      );
+      for (const d of data.slice(update.length)) {
+        this.ctx.storage.sql.exec(
+          `INSERT INTO sheet_rows (list_id, data, created_at) VALUES (?, ?, ?)`,
+          sheet.list.id,
+          JSON.stringify(d),
+          now
+        );
+      }
+    });
+    if (remove.size || update.length || add.length) this.touch(sheet.list.id);
+    return this.sheetList(sheet);
   }
 
   /** A page of a sheet: columns, summaries with values, and the matching rows. */

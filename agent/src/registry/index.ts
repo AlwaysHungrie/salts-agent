@@ -18,6 +18,7 @@ export {
   type ListItem,
   type ListKind,
   type ListLimits,
+  type SheetEdit,
   type SheetPage,
   type SheetWrite,
   type SummaryValue,
