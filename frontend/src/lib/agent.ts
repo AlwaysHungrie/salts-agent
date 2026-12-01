@@ -547,6 +547,26 @@ export type SheetView = {
   }[];
   summaries: { name: string; formula: string; value: SheetCell }[];
   rows: { id: number; values: Record<string, SheetCell> }[];
+  /** Saved pivots: rows grouped by one column with totals, as the sheet now stands. */
+  pivots: SheetPivot[];
+};
+
+export type SheetAggregate = { fn: "sum" | "count" | "avg" | "min" | "max"; column?: string };
+
+export type SheetPivotDef = {
+  name: string;
+  group_by: string;
+  period?: "day" | "week" | "month" | "year";
+  aggregates: SheetAggregate[];
+};
+
+export type SheetPivot = SheetPivotDef & {
+  result: {
+    group_by: string | null;
+    aggregates: string[];
+    groups: { key: string; rows: number; values: SheetCell[] }[];
+    total: { rows: number; values: SheetCell[] };
+  };
 };
 
 /** One of the owner's lists (User lists capability), shared by every agent and session. */

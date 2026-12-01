@@ -1,4 +1,4 @@
-import type { SheetCell, SheetView } from "./agent";
+import type { SheetCell, SheetPivotDef, SheetView } from "./agent";
 
 /**
  * The pure half of the sheet grid: cell addresses, what typed text becomes, clipboard
@@ -31,6 +31,7 @@ export type ColumnChange =
 export type StructureEdit = {
   columns?: ColumnChange[];
   summaries?: { set?: { name: string; formula: string }[]; remove?: string[] };
+  pivots?: { set?: SheetPivotDef[]; remove?: string[] };
 };
 
 /** Spreadsheet column letters for a 0-based index: 0 → A, 26 → AA. */

@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import type { Attachment, UserList } from "@/lib/agent";
 import { sheetCsv } from "@/lib/sheet-grid";
+import { sheetXlsx } from "@/lib/sheet-xlsx";
 import { SheetGrid } from "./SheetGrid";
 import { formatBytes } from "@/lib/format";
 import { fileUrl, isAudio } from "./chat/files";
@@ -88,7 +89,22 @@ const isSheet = (list: UserList) => list.kind === "sheet" && !!list.sheet;
 const listFileName = (list: UserList) =>
   isSheet(list) ? list.name : `${list.name}.md`;
 
-/** What a list's download holds: a doc as Markdown, a sheet as CSV. */
+/** Build a sheet's Excel workbook in the browser and save it. */
+async function downloadXlsx(list: UserList) {
+  const bytes = await sheetXlsx(list.name, list.sheet!);
+  const url = URL.createObjectURL(
+    new Blob([bytes], {
+      type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    })
+  );
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `${list.name}.xlsx`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
+/** What a list's CSV or Markdown download holds: a doc as Markdown, a sheet as CSV. */
 const listDownload = (list: UserList) =>
   isSheet(list)
     ? {
@@ -400,7 +416,27 @@ export function SessionFiles({
                 </div>
               )}
             </div>
-            {selected && (
+            {selectedList && isSheet(selectedList) ? (
+              <div className="flex shrink-0 items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => void downloadXlsx(selectedList)}
+                  title="Excel workbook, with its formulas, summaries and pivots"
+                  className="border-hairline text-ink hover:bg-canvas-soft flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-sm font-medium transition"
+                >
+                  <Download size={14} strokeWidth={1.75} />
+                  <span className="hidden sm:inline">Excel</span>
+                </button>
+                <a
+                  href={listDownload(selectedList).href}
+                  download={listDownload(selectedList).name}
+                  title="Plain values as CSV"
+                  className="text-muted hover:text-ink rounded-full px-2 py-1.5 text-sm"
+                >
+                  CSV
+                </a>
+              </div>
+            ) : selected && (
               <a
                 href={
                   selectedFile

@@ -989,6 +989,152 @@ describe("what makes a sheet more than a table", () => {
   });
 });
 
+describe("saved pivots", () => {
+  const ROWS = [
+    { date: "2026-11-23", product: "diary", qty: 3, price: 150, courier: 60 },
+    { date: "2026-11-24", product: "pen", qty: 10, price: 20, courier: 40 },
+    { date: "2026-12-01", product: "diary", qty: 1, price: 150, courier: 60, returned: true },
+  ];
+
+  it("groups and totals, and stays current as rows change", async () => {
+    const lists = listsOf();
+    await salesSheet(lists);
+    await lists.addRows("Sales", ROWS, SHEET);
+    const pivots = await lists.setPivots(
+      "Sales",
+      [
+        {
+          name: "By product",
+          group_by: "PRODUCT",
+          aggregates: [{ fn: "sum", column: "profit" }, { fn: "count" }],
+        },
+        {
+          name: "By month",
+          group_by: "date",
+          period: "month",
+          aggregates: [{ fn: "sum", column: "qty" }],
+        },
+      ],
+      [],
+      SHEET
+    );
+    // diary: 3*150-60 = 390, returned → -60; pen: 10*20-40 = 160
+    expect(pivots[0]).toMatchObject({ name: "By product", group_by: "product" });
+    expect(pivots[0].result.groups).toEqual([
+      { key: "diary", rows: 2, values: [330, 2] },
+      { key: "pen", rows: 1, values: [160, 1] },
+    ]);
+    expect(pivots[0].result.total).toEqual({ rows: 3, values: [490, 3] });
+    expect(pivots[1].result.groups.map((g) => [g.key, g.values[0]])).toEqual([
+      ["2026-11", 13],
+      ["2026-12", 1],
+    ]);
+
+    await lists.addRows("Sales", [{ ...ROWS[1], qty: 1, courier: 0 }], SHEET);
+    const id = (await lists.index())[0].id;
+    const [list] = (await lists.all()).filter((l) => l.id === id);
+    expect(list.sheet!.pivots[0].result.groups[1]).toEqual({
+      key: "pen",
+      rows: 2,
+      values: [180, 2],
+    });
+    const page = await lists.readSheet("Sales", {}, SHEET);
+    expect(page.pivots.map((p) => p.name)).toEqual(["By product", "By month"]);
+    // The per-turn index names them, without figures.
+    expect((await lists.index(10_000))[0].detail).toContain(
+      "pivots: By product: sum(profit), count(rows) by product; By month: sum(qty) by date per month"
+    );
+  });
+
+  it("follows a renamed column, and refuses removing a column a pivot uses", async () => {
+    const lists = listsOf();
+    await salesSheet(lists);
+    await lists.setPivots(
+      "Sales",
+      [{ name: "p", group_by: "product", aggregates: [{ fn: "sum", column: "qty" }] }],
+      [],
+      SHEET
+    );
+    await lists.defineColumns("Sales", [{ op: "rename", column: "product", to: "item" }], SHEET);
+    expect((await lists.readSheet("Sales", {}, SHEET)).pivots).toEqual([
+      { name: "p", group_by: "item", aggregates: [{ fn: "sum", column: "qty" }] },
+    ]);
+    await refused(
+      lists,
+      (o) => o.defineColumns("Sales", [{ op: "remove", column: "item" }], SHEET),
+      /pivot "p": there is no column "item"/
+    );
+  });
+
+  it("refuses bad pivots, all or none, and keeps to the limit", async () => {
+    const lists = listsOf();
+    await salesSheet(lists);
+    const bad = (pivot: object, message: string | RegExp) =>
+      refused(lists, (o) => o.setPivots("Sales", [pivot as never], [], SHEET), message);
+    await bad(
+      { name: "x", aggregates: [{ fn: "sum", column: "qty" }] },
+      "needs a column to group by"
+    );
+    await bad(
+      { name: "x", group_by: "nope", aggregates: [{ fn: "sum", column: "qty" }] },
+      'there is no column "nope"'
+    );
+    await bad(
+      { name: "x", group_by: "product", aggregates: [{ fn: "sum", column: "product" }] },
+      "sum needs a number column; product is text"
+    );
+    await bad(
+      { name: "x", group_by: "product", period: "month", aggregates: [{ fn: "count" }] },
+      "period applies only when grouping by a date column"
+    );
+    await bad({ name: "x", group_by: "product", aggregates: [] }, "give at least one aggregate");
+    const one = (name: string) => ({ name, group_by: "product", aggregates: [{ fn: "count" }] });
+    await refused(
+      lists,
+      (o) => o.setPivots("Sales", [one("a"), one("b"), one("c"), one("d")] as never, [], SHEET),
+      "at most 3 pivots"
+    );
+    expect((await lists.readSheet("Sales", {}, SHEET)).pivots).toEqual([]);
+    await lists.setPivots("Sales", [one("a")] as never, [], SHEET);
+    expect(await lists.setPivots("Sales", [], ["A"], SHEET)).toEqual([]);
+    await refused(lists, (o) => o.setPivots("Sales", [], ["a"], SHEET), 'there is no pivot "a"');
+  });
+
+  it("runs through the tool, which quotes the figures", async () => {
+    const owner = crypto.randomUUID();
+    const lists = listsOf(owner);
+    await salesSheet(lists);
+    await lists.addRows("Sales", ROWS, SHEET);
+    const ctx = {
+      config: { ...SHIPPED.config_defaults, ...DEFAULT_CONFIG, cap_user_lists: 1 } as Config,
+      settings: { ...SHIPPED },
+      lists: async () => listsOf(owner),
+    } as unknown as ToolContext;
+    const { content: out } = await runTool(
+      "set_pivots",
+      {
+        name: "Sales",
+        set: [
+          {
+            name: "By product",
+            group_by: "product",
+            aggregates: [{ fn: "sum", column: "profit" }],
+          },
+        ],
+      },
+      ctx
+    );
+    expect(out).toBe(
+      [
+        "Pivot By product: sum(profit) by product",
+        "  diary (2 rows): sum(profit) = 330",
+        "  pen (1 rows): sum(profit) = 160",
+        "  All 3 rows: sum(profit) = 490",
+      ].join("\n")
+    );
+  });
+});
+
 describe("the user's own edits from the sheet grid", () => {
   const ROW = { date: "2026-11-23", product: "diary", qty: 3, price: 150, courier: 60 };
 

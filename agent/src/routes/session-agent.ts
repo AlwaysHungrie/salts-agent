@@ -5,6 +5,7 @@ import { type ApiApp, type ApiEnv, jsonOf, keepForward, refusals } from "../api/
 import {
   AttachmentSchema,
   NumberFormatSchema,
+  SheetPivotSchema,
   UserListSchema,
   OkSchema,
   SessionMetaSchema,
@@ -336,9 +337,9 @@ const editSheetStructure = createRoute({
   method: "post",
   path: "/agents/session-agent/{sessionId}/lists/{listId}/structure",
   tags: ["Files"],
-  summary: "Change a sheet's columns and summaries",
+  summary: "Change a sheet's columns, summaries and pivots",
   description:
-    "Change one of the owner's sheets the way the agent's define_columns and set_summaries tools do: add, rename, retype, move, format or remove columns, set or clear a computed column's formula, and set or remove summaries. A rename carries into every formula that uses the old name. Column changes apply in order, all or none, then summary changes, all or none. Answers with the sheet as it now is; a refused change answers 400 with what was wrong.",
+    "Change one of the owner's sheets the way the agent's define_columns and set_summaries tools do: add, rename, retype, move, format or remove columns, set or clear a computed column's formula, set or remove summaries, and set or remove saved pivots. A rename carries into every formula and pivot that uses the old name. Column changes apply in order, all or none, then summary changes, then pivot changes, each all or none. Answers with the sheet as it now is; a refused change answers 400 with what was wrong.",
   middleware,
   request: {
     params: SessionParams.extend({
@@ -378,6 +379,12 @@ const editSheetStructure = createRoute({
               summaries: z
                 .object({
                   set: z.array(z.object({ name: z.string(), formula: z.string() })).optional(),
+                  remove: z.array(z.string()).optional(),
+                })
+                .optional(),
+              pivots: z
+                .object({
+                  set: z.array(SheetPivotSchema).optional(),
                   remove: z.array(z.string()).optional(),
                 })
                 .optional(),
