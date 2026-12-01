@@ -161,7 +161,9 @@ export function SheetGrid({
   const [summary, setSummary] = useState<string | null>(null);
   // The pivot shown in place of the grid, by name; null shows the sheet itself.
   const [tab, setTab] = useState<string | null>(null);
-  const shownPivot = tab ? sheet.pivots.find((p) => p.name === tab) : undefined;
+  // A Worker from before pivots sends none.
+  const pivots = sheet.pivots ?? [];
+  const shownPivot = tab ? pivots.find((p) => p.name === tab) : undefined;
   const top = Math.min(anchor.r, focus.r);
   const bottom = Math.max(anchor.r, focus.r);
   const left = Math.min(anchor.c, focus.c);
@@ -1250,7 +1252,7 @@ export function SheetGrid({
         >
           Sheet
         </button>
-        {sheet.pivots.map((p) => (
+        {pivots.map((p) => (
           <button
             key={p.name}
             type="button"
@@ -1319,7 +1321,7 @@ export function SheetGrid({
           {menu.kind === "pivot" ? (
             <PivotForm
               columns={cols}
-              pivot={menu.name ? sheet.pivots.find((p) => p.name === menu.name) : undefined}
+              pivot={menu.name ? pivots.find((p) => p.name === menu.name) : undefined}
               onSave={(def) => {
                 const was = menu.name;
                 sendStructure(
