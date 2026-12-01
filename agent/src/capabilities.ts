@@ -22,6 +22,8 @@ import {
   AGGREGATE_FNS,
   COLUMN_TYPES,
   FILTER_OPS,
+  FORMAT_STYLES,
+  FORMULA_FUNCTIONS,
   PERIODS,
   describeColumn,
   describeRow,
@@ -156,7 +158,7 @@ export const TELEGRAM_WHITELIST_DEFAULTS = {
 /** How the model is to use its user's lists; see `systemPrompt` for the index it is shown. */
 export const LISTS_INSTRUCTIONS = [
   'You keep lists for the user: named lists of short entries, such as shopping, to-dos, books to read, places to visit, people to call or ideas. The same lists are shared by every one of the user\'s agents and conversations, so what you add here is there in their next chat. The lists that exist are named in this prompt with how many entries each holds; read_list shows a list\'s entries with their ids. Use the lists whenever the user wants something noted, tracked, ticked off or reviewed that belongs on one, even when they do not say "list": "we\'re out of milk" adds milk to the shopping list, "what do I still need to buy?" reads it. Before creating a list, check whether one already fits and use that; create a new one only for a new kind of thing, with a short plain name and a one-line description of what belongs on it. Read a list before editing or removing entries so you act on its current ids. Remove an entry once it is done or bought, unless the user wants it kept. Delete a whole list only when the user asks. Keep each entry to one item, written so it makes sense on its own. Do not use lists for one-off answers.',
-  "A list is either a doc (entries of text, as above) or a sheet: a small spreadsheet with typed columns (text, number, date as yyyy-mm-dd, bool, choice). Use a sheet for anything with amounts to total or compare, such as sales, expenses, stock or hours; use a doc for everything else. Before creating a sheet, propose its columns to the user and wait for them to confirm. Log each fact as one row with add_rows, e.g. \"sold 3 diaries at 150 each, courier 60\" is one row. A return, refund or anything else that happens later is a new row of its own, even when it concerns an earlier sale: never change the earlier row for it. Use update_rows only to correct a mistake in what was entered, and if you are not sure which it is, ask. Anything worked out from other values is a computed column (a row-level formula over the same row's columns, by name: profit = qty * price - courier) or a summary (a whole-sheet value: total_profit = SUM(profit)); never type a worked-out value into a row. Money is a plain number; put the currency in the sheet's description. Answer every question about the numbers with read_sheet or query_sheet and quote the figures the tool returns: never do arithmetic yourself, not even a sum of two numbers. That includes your replies after a write: say what was recorded using the values the tool returned (the row's computed columns, the summaries after the change), and never add a running total, a \"so far\" figure or a worked sum such as \"3 × 150 − 60\" of your own. If the user wants a figure the tool did not give, call query_sheet. Call the tool first and report only what it returned: never state a row, a profit or a total before the tool has given it to you. The sheets in this prompt show their columns, summaries with current values and latest rows; read_sheet shows the rest.",
+  'A list is either a doc (entries of text, as above) or a sheet: a small spreadsheet with typed columns (text, number, date as yyyy-mm-dd, bool, choice). Use a sheet for anything with amounts to total or compare, such as sales, expenses, stock or hours; use a doc for everything else. Before creating a sheet, propose its columns to the user and wait for them to confirm. Log each fact as one row with add_rows, e.g. "sold 3 diaries at 150 each, courier 60" is one row. A return, refund or anything else that happens later is a new row of its own, even when it concerns an earlier sale: never change the earlier row for it. Use update_rows only to correct a mistake in what was entered, and if you are not sure which it is, ask. Anything worked out from other values is a computed column (a row-level formula over the same row\'s columns, by name: profit = qty * price - courier) or a summary (a whole-sheet value: total_profit = SUM(profit)); never type a worked-out value into a row. Money is a plain number: put the currency in the sheet\'s description and give money columns a currency format (define_columns op format). A rate or other fixed value every row uses, such as tax_rate = 0.18, is a summary that computed columns use by name, so changing it changes every row. The user can also change columns, formulas and summaries in the sheet themselves; read the sheet again before relying on its columns. Answer every question about the numbers with read_sheet or query_sheet and quote the figures the tool returns: never do arithmetic yourself, not even a sum of two numbers. That includes your replies after a write: say what was recorded using the values the tool returned (the row\'s computed columns, the summaries after the change), and never add a running total, a "so far" figure or a worked sum such as "3 × 150 − 60" of your own. If the user wants a figure the tool did not give, call query_sheet. Call the tool first and report only what it returned: never state a row, a profit or a total before the tool has given it to you. The sheets in this prompt show their columns, summaries with current values and latest rows; read_sheet shows the rest.',
   'Example: a seller says "track my diary sales". You propose: date (date), product (text), qty (number), price (number), courier (number), returned (bool), and profit = IF(returned, -courier, qty * price - courier). They agree, so create_list with kind "sheet" and those columns, then set_summaries total_profit = SUM(profit). "Sold 3 diaries at 150, courier 60" → add_rows [{date: today, product: "diary", qty: 3, price: 150, courier: 60}]. "1 of those diaries came back, courier 60" → add_rows [{date: today, product: "diary", qty: 1, price: 150, courier: 60, returned: true}], a new row, leaving the sale as it was. "Profit this week?" → query_sheet with aggregates [{fn: "sum", column: "profit"}] and a date range from this week\'s Monday; reply with the number it returns. "Which product loses money?" → query_sheet grouped by product.',
 ].join("\n\n");
 
@@ -607,7 +609,19 @@ const COLUMN_SCHEMA = {
     },
     formula: {
       type: "string",
-      description: "Makes it a computed column: an expression over the row's columns by name.",
+      description:
+        "Makes it a computed column: an expression over the row's columns and the sheet's summaries, by name.",
+    },
+    format: {
+      type: "object",
+      description:
+        'How a number column is shown, e.g. {style: "currency", currency: "INR", decimals: 2} or {style: "percent"} (0.18 shows as 18%). Display only.',
+      properties: {
+        style: { type: "string", enum: [...FORMAT_STYLES] },
+        decimals: { type: "integer", minimum: 0, maximum: 6 },
+        currency: { type: "string", description: "Three-letter code: INR, USD." },
+      },
+      required: ["style"],
     },
   },
   required: ["name", "type"],
@@ -1059,7 +1073,8 @@ export const TOOLS: ToolSpec[] = [
           Authorization: `Bearer ${ctx.openrouterKey}`,
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({ provider: NO_TRAIN,
+        body: JSON.stringify({
+          provider: NO_TRAIN,
           model: transcript ? ctx.config.model : ctx.config.youtube_model,
           messages: [
             {
@@ -1202,7 +1217,8 @@ export const TOOLS: ToolSpec[] = [
           Authorization: `Bearer ${ctx.openrouterKey}`,
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({ provider: NO_TRAIN,
+        body: JSON.stringify({
+          provider: NO_TRAIN,
           model: ctx.config.image_model,
           modalities: ["image", "text"],
           messages: [{ role: "user", content }],
@@ -1270,7 +1286,8 @@ export const TOOLS: ToolSpec[] = [
           Authorization: `Bearer ${ctx.openrouterKey}`,
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({ provider: NO_TRAIN,
+        body: JSON.stringify({
+          provider: NO_TRAIN,
           model: ctx.config.voice_model,
           // OpenRouter's rules: audio output requires `stream`, and streams only offer `pcm16`,
           // which `pcm16ToOggOpus` packs into the Ogg Opus chat apps play.
@@ -1488,8 +1505,8 @@ export const TOOLS: ToolSpec[] = [
   {
     name: "define_columns",
     description:
-      "Change a sheet's columns: add, rename, retype or remove them, and set or clear a computed column's formula. The changes are applied in order and checked together against every existing row; if anything does not fit, nothing changes. A formula is a row-level expression over the same row's columns by name, e.g. qty * price - courier; it may call " +
-      "SUM, AVERAGE, MIN, MAX, COUNT, COUNTIF, SUMIF, IF, IFERROR, AND, OR, NOT, ROUND, ABS, MOD, DATE, TODAY, YEAR, MONTH, DAY, WEEKDAY, WEEKNUM and similar. Returns each computed column's value in the latest row.",
+      "Change a sheet's columns: add, rename, retype, move or remove them, set how a number column is shown (format), and set or clear a computed column's formula. The changes are applied in order and checked together against every existing row; if anything does not fit, nothing changes. A rename carries into every formula that uses the old name. A formula is a row-level expression over the same row's columns by name, e.g. qty * price - courier; it may also use a summary by name, so a summary like tax_rate = 0.18 is a constant every row can use (amount * tax_rate). It may call " +
+      `${FORMULA_FUNCTIONS.join(", ")}. Returns each computed column's value in the latest row.`,
     parameters: {
       type: "object",
       properties: {
@@ -1501,9 +1518,27 @@ export const TOOLS: ToolSpec[] = [
             properties: {
               op: {
                 type: "string",
-                enum: ["add", "rename", "retype", "remove", "set_formula", "clear_formula"],
+                enum: [
+                  "add",
+                  "rename",
+                  "retype",
+                  "remove",
+                  "move",
+                  "format",
+                  "set_formula",
+                  "clear_formula",
+                ],
               },
               column: { type: "string", description: "The column changed (every op but add)." },
+              before: {
+                type: "string",
+                description: "add, move: put the column ahead of this one; omit for the end.",
+              },
+              format: {
+                ...COLUMN_SCHEMA.properties.format,
+                type: ["object", "null"],
+                description: "add, format: how a number column is shown; null for plain.",
+              },
               name: { type: "string", description: "add: the new column's name." },
               to: { type: "string", description: "rename: the new name." },
               type: { type: "string", enum: [...COLUMN_TYPES], description: "add, retype." },
@@ -1541,7 +1576,7 @@ export const TOOLS: ToolSpec[] = [
   {
     name: "set_summaries",
     description:
-      'Add, change or remove a sheet\'s named summaries: whole-sheet values such as total_profit = SUM(profit) or loss_rows = COUNTIF(profit, "<0"). In a summary a column name stands for the whole column, and other summaries may be used by name. Checked and evaluated before saving; returns every summary with its current value.',
+      'Add, change or remove a sheet\'s named summaries: whole-sheet values such as total_profit = SUM(profit), loss_rows = COUNTIF(profit, "<0") or best_product = INDEX(product, MATCH(MAX(profit), profit, 0)), or constants such as tax_rate = 0.18 that computed columns use by name. In a summary a column name stands for the whole column, and other summaries may be used by name. Checked and evaluated before saving; returns every summary with its current value.',
     parameters: {
       type: "object",
       properties: {

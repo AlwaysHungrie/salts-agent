@@ -329,7 +329,9 @@ export const GoogleCalendarSchema = z
   .object({
     connected: z.boolean(),
     email: z.string().openapi({ description: "The connected Google account." }),
-    last_error: z.string().openapi({ description: "Why the connection last failed; empty when it works." }),
+    last_error: z
+      .string()
+      .openapi({ description: "Why the connection last failed; empty when it works." }),
     connected_at: z.number(),
   })
   .openapi("GoogleCalendarConnection");
@@ -338,6 +340,16 @@ pin<Same<z.infer<typeof GoogleCalendarSchema>, GoogleCalendarView>>();
 const SheetCellSchema = z.union([z.string(), z.number(), z.boolean(), z.null()]).openapi({
   description: 'A cell\'s value. An evaluation error is its spreadsheet string, e.g. "#DIV/0!".',
 });
+
+export const NumberFormatSchema = z
+  .object({
+    style: z.enum(["number", "currency", "percent"]),
+    decimals: z.number().int().min(0).max(6).optional(),
+    currency: z.string().optional().openapi({ description: "ISO 4217 code, for currency." }),
+  })
+  .openapi("NumberFormat", {
+    description: "How a number column is shown. Display only: formulas see the plain number.",
+  });
 
 export const SheetViewSchema = z
   .object({
@@ -348,8 +360,10 @@ export const SheetViewSchema = z
         required: z.boolean(),
         options: z.array(z.string()).optional(),
         formula: z.string().optional().openapi({
-          description: "Set on a computed column: its row-level formula over other columns.",
+          description:
+            "Set on a computed column: its row-level formula over other columns and summaries.",
         }),
+        format: NumberFormatSchema.optional(),
       })
     ),
     summaries: z.array(z.object({ name: z.string(), formula: z.string(), value: SheetCellSchema })),

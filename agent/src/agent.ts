@@ -30,6 +30,7 @@ import {
   type ListSummary,
   type Memory,
   type SheetEdit,
+  type StructureEdit,
 } from "./registry";
 import { applyMigrations } from "./schema";
 import {
@@ -609,9 +610,33 @@ export class SessionAgent extends Think<Env> {
         // user's to fix, so it answers 400 with what was wrong.
         try {
           body = {
-            list: await (await this.userLists()).editSheet(
+            list: await (
+              await this.userLists()
+            ).editSheet(
               Number(route[1]),
               (await request.json()) as SheetEdit,
+              sheetLimitsOf(this.currentSettings!)
+            ),
+          };
+        } catch (err) {
+          status = 400;
+          body = { error: err instanceof Error ? err.message : String(err) };
+        }
+      } else if (
+        request.method === "POST" &&
+        path === "lists" &&
+        route[1] &&
+        route[2] === "structure" &&
+        this.lists !== null
+      ) {
+        // The user's own column and summary changes from the sheet grid.
+        try {
+          body = {
+            list: await (
+              await this.userLists()
+            ).editStructure(
+              Number(route[1]),
+              (await request.json()) as StructureEdit,
               sheetLimitsOf(this.currentSettings!)
             ),
           };

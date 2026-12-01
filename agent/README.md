@@ -513,10 +513,15 @@ offered. The files view shows the lists above the chat's own files. Ceilings are
 A list has a `kind`: `doc` (entries of text, as above; every list made before sheets is
 one) or `sheet`, a small spreadsheet ([src/registry/sheet.ts](src/registry/sheet.ts)).
 A sheet has ordered columns, each `text`, `number`, `date` (yyyy-mm-dd), `bool` or
-`choice` (fixed options), optionally required. A column with a `formula` is computed: a
-row-level expression over the same row's columns by name (`qty * price - courier`),
-never set by a row. A summary is a named whole-sheet formula (`total_profit =
-SUM(profit)`) in which a column name stands for the whole column. Rows store input
+`choice` (fixed options), optionally required. A number column may carry a display
+`format` (`{style: number|currency|percent, decimals?, currency?}`); stored values and
+formulas see the plain number. A column with a `formula` is computed: a row-level
+expression over the same row's columns and the sheet's summaries by name (`qty * price -
+courier`, `amount * tax_rate`), never set by a row. A summary is a named whole-sheet
+formula (`total_profit = SUM(profit)`, `best = INDEX(product, MATCH(MAX(profit), profit,
+0))`) in which a column name stands for the whole column; a summary that is a plain value
+(`tax_rate = 0.18`) is a named constant the computed columns share. A rename carries into
+every formula and summary that uses the old name. Rows store input
 values only (by column id, so a rename leaves them alone); formulas are evaluated on
 every read by [HyperFormula](https://hyperformula.handsontable.com) (GPL-3.0, licence key
 `gpl-v3`), built from the stored rows and thrown away, with column names translated to
@@ -537,8 +542,11 @@ about 1.2 s; `test/sheet-cpu.test.ts` guards it.
 The user edits sheets from the Files dialog's grid through
 `POST /agents/session-agent/{sessionId}/lists/{listId}/rows` with `{ add, update, remove }`:
 `UserLists.editSheet` applies all three in one transaction, checked like the tools' writes,
-and answers with the sheet evaluated (400 with the problems when refused). Off while User
-lists is off; guests cannot reach it.
+and answers with the sheet evaluated (400 with the problems when refused). Column and
+summary changes go through
+`POST /agents/session-agent/{sessionId}/lists/{listId}/structure` with `{ columns, summaries
+}`, the same changes as `define_columns` and `set_summaries` (`UserLists.editStructure`).
+Off while User lists is off; guests cannot reach either.
 
 **Google Calendar** connects one Google account per agent over OAuth (PKCE, offline
 access) and calls the Calendar REST API with its token. Google takes neither CIMD nor

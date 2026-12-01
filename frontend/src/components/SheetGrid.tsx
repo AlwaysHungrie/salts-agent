@@ -1,19 +1,38 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ArrowDownZA, ArrowUpAZ, ChevronDown, Copy, Eraser, Funnel, Trash2 } from "lucide-react";
+import {
+  ArrowDownZA,
+  ArrowLeftToLine,
+  ArrowRightToLine,
+  ArrowUpAZ,
+  ChevronDown,
+  Copy,
+  Eraser,
+  Funnel,
+  Pencil,
+  Plus,
+  SquareFunction,
+  Trash2,
+} from "lucide-react";
 import type { SheetCell, UserList } from "@/lib/agent";
 import {
   displayText,
+  formatChoices,
   inverseEdit,
   isComputed,
   isEmptyEdit,
   isError,
+  isFormulaText,
   letters,
   parseInput,
   parseTsv,
   rawText,
+  sameFormat,
   toTsv,
   type Column,
+  type ColumnType,
+  type NumberFormat,
   type SheetEdit,
+  type StructureEdit,
 } from "@/lib/sheet-grid";
 
 const ROW_H = 26;
@@ -21,12 +40,25 @@ const GUTTER = 52;
 /** Empty rows drawn below the last one, to type new rows into. */
 const BLANK_ROWS = 20;
 const OVERSCAN = 12;
+/**
+ * A picked row or column header: the accent tint mixed into the header grey, opaque, so
+ * cells scrolled under the sticky headers stay hidden.
+ */
+const HEADER_PICKED =
+  "bg-[color-mix(in_srgb,var(--color-accent)_15%,var(--color-canvas-soft))]";
+/** The narrow column after the last one, holding the button that adds a column. */
+const ADD_W = 36;
+/** The types a column can be given from the grid; a choice column's options come from the agent. */
+const GRID_TYPES: ColumnType[] = ["text", "number", "date", "bool"];
+/** The currency a new currency format starts in. */
+const DEFAULT_CURRENCY = "INR";
 
 type Pos = { r: number; c: number };
 /** `typed`: begun by typing over the cell, where the arrow keys move on as in Excel. */
 type Editing = Pos & { text: string; typed: boolean; from: "cell" | "bar" };
 type Menu =
   | { kind: "column"; c: number; x: number; y: number }
+  | { kind: "add"; x: number; y: number }
   | { kind: "cell"; x: number; y: number };
 
 const defaultWidth = (c: Column) =>
@@ -57,9 +89,12 @@ const monthFirst = () =>
  * average and count of the selection along the bottom. Row 1 holds the column names, so
  * a cell's address reads as it would in Excel.
  *
- * Computed columns are the sheet's formulas and cannot be typed over. A row typed into
- * the blank rows below is saved once its required cells are filled. Every change is
- * saved straight away, all or none, and the sheet comes back evaluated.
+ * Computed columns are the sheet's formulas: typing "=..." into any cell of a column sets
+ * the formula for every row, as an Excel table does, and a computed cell cannot be typed
+ * over with a value. Columns are added, renamed, retyped, formatted and deleted from the
+ * column menu, and summaries are added and edited from the strip below the grid. A row
+ * typed into the blank rows below is saved once its required cells are filled. Every
+ * change is saved straight away, all or none, and the sheet comes back evaluated.
  */
 export function SheetGrid({
   sessionId,
@@ -167,6 +202,7 @@ export function SheetGrid({
     (message: string) => {
       const shown = message
         .replace(/^nothing was (changed|added):\n/, "")
+        .replace(/^change \d+ \(\w+\): /, "")
         .replace(/row #(\d+)/g, (_, id) => {
           const i = view.findIndex((r) => r.id === Number(id));
           return i >= 0 ? `row ${i + 2}` : "a row";
@@ -236,6 +272,105 @@ export function SheetGrid({
   const redo = () => {
     const edit = redoStack.current.pop();
     if (edit) send(edit, "redo");
+  };
+
+  /** Save a change to the columns or summaries; the sheet comes back evaluated. */
+  const sendStructure = (edit: StructureEdit, done?: () => void) => {
+    setSaving((s) => s + 1);
+    queue.current = queue.current.then(async () => {
+      try {
+        const res = await fetch(
+          `/api/sessions/${encodeURIComponent(sessionId)}/lists/${list.id}/structure`,
+          {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(edit),
+          }
+        ).catch(() => null);
+        const body = (await res?.json().catch(() => null)) as
+          | { list?: UserList; error?: string }
+          | null;
+        if (!res?.ok || !body?.list) {
+          throw new Error(
+            body?.error ? explain(body.error) : "Not saved: the sheet could not be reached."
+          );
+        }
+        latest.current = body.list;
+        // Undo replays row edits by column name, which a column change can invalidate.
+        undoStack.current = [];
+        redoStack.current = [];
+        onSaved(body.list);
+        setError(null);
+        done?.();
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+      } finally {
+        setSaving((s) => s - 1);
+      }
+    });
+  };
+
+  const changeColumns = (columns: StructureEdit["columns"], done?: () => void) =>
+    sendStructure({ columns }, done);
+
+  const renameColumn = (c: number, to: string) => {
+    const from = cols[c].name;
+    const name = to.trim().replace(/\s+/g, "_");
+    if (!name || name === from) return;
+    changeColumns([{ op: "rename", column: from, to: name }], () => {
+      // The dragged width follows the column to its new name.
+      setWidths((ws) => {
+        if (!(from in ws)) return ws;
+        const { [from]: w, ...rest } = ws;
+        const next = { ...rest, [name]: w };
+        localStorage.setItem(widthsKey(list.id), JSON.stringify(next));
+        return next;
+      });
+    });
+  };
+
+  const insertColumn = (
+    spec: { name: string; type: ColumnType; formula?: string },
+    before?: string
+  ) =>
+    changeColumns([
+      {
+        op: "add",
+        name: spec.name.trim().replace(/\s+/g, "_"),
+        type: spec.type,
+        ...(spec.formula ? { formula: spec.formula.trim().replace(/^=\s*/, "") } : {}),
+        ...(before ? { before } : {}),
+      },
+    ]);
+
+  const deleteColumn = (c: number) => {
+    const name = cols[c].name;
+    const filledRows = sheet.rows.filter((r) => (r.values[name] ?? null) !== null).length;
+    if (
+      !isComputed(cols[c]) &&
+      filledRows > 0 &&
+      !window.confirm(
+        `Delete column ${name} and its values in ${filledRows} ${filledRows === 1 ? "row" : "rows"}? This cannot be undone.`
+      )
+    ) {
+      return;
+    }
+    changeColumns([{ op: "remove", column: name }]);
+    select({ r: focus.r, c: Math.max(0, Math.min(focus.c, C - 2)) });
+  };
+
+  const setColumnFormula = (c: number, formula: string) => {
+    const f = formula.trim().replace(/^=\s*/, "");
+    if (f && f !== cols[c].formula) {
+      changeColumns([{ op: "set_formula", column: cols[c].name, formula: f }]);
+    }
+  };
+
+  const saveSummary = (name: string, formula: string, done?: () => void) => {
+    const f = formula.trim().replace(/^=\s*/, "");
+    const n = name.trim().replace(/\s+/g, "_");
+    if (!f || !n) return;
+    sendStructure({ summaries: { set: [{ name: n, formula: f }] } }, done);
   };
 
   const requiredInputs = cols.filter((c) => c.required && !isComputed(c));
@@ -352,14 +487,14 @@ export function SheetGrid({
 
   const startEdit = (at: Pos, text: string | null, from: "cell" | "bar" = "cell") => {
     const col = cols[at.c];
-    if (isComputed(col)) {
-      setNotice(`${col.name} is worked out by its formula, =${col.formula}, so it cannot be typed over.`);
-      return false;
-    }
-    setNotice(null);
+    setNotice(
+      isComputed(col)
+        ? `${col.name} is worked out by its formula: a new formula starting with = changes it for every row.`
+        : null
+    );
     setEditing({
       ...at,
-      text: text ?? rawText(valueAt(at.r, at.c)),
+      text: text ?? (isComputed(col) ? `=${col.formula}` : rawText(valueAt(at.r, at.c), col)),
       typed: text !== null,
       from,
     });
@@ -371,9 +506,19 @@ export function SheetGrid({
     if (!e) return;
     setEditing(null);
     const col = cols[e.c];
-    const before = rawText(valueAt(e.r, e.c));
-    if (e.text !== before) {
-      writeCells([{ r: e.r, c: e.c, v: parseInput(col.type, e.text, monthFirst()) }]);
+    if (isFormulaText(e.text)) {
+      // A formula typed into a column is that column's formula, for every row.
+      setColumnFormula(e.c, e.text);
+    } else if (isComputed(col)) {
+      if (e.text.trim() !== `=${col.formula}`) {
+        setNotice(
+          `${col.name} is worked out by its formula, so it holds no typed values. Start with = to change the formula.`
+        );
+      }
+    } else if (e.text !== rawText(valueAt(e.r, e.c), col)) {
+      writeCells([
+        { r: e.r, c: e.c, v: parseInput(col.type, e.text, monthFirst(), col.format) },
+      ]);
     }
     if (move) select({ r: e.r + move.r, c: e.c + move.c });
     gridRef.current?.focus({ preventScroll: true });
@@ -395,7 +540,7 @@ export function SheetGrid({
     const rows: string[][] = [];
     for (let r = top; r <= Math.min(bottom, T - 1); r++) {
       const line: string[] = [];
-      for (let c = left; c <= right; c++) line.push(rawText(valueAt(r, c)));
+      for (let c = left; c <= right; c++) line.push(rawText(valueAt(r, c), cols[c]));
       rows.push(line);
     }
     return toTsv(rows);
@@ -429,7 +574,7 @@ export function SheetGrid({
         const c = left + j;
         if (c >= C || r >= T) continue;
         const text = one ? grid[0][0] : (grid[i][j] ?? "");
-        cells.push({ r, c, v: parseInput(cols[c].type, text, monthFirst()) });
+        cells.push({ r, c, v: parseInput(cols[c].type, text, monthFirst(), cols[c].format) });
       }
     }
     writeCells(cells);
@@ -647,14 +792,37 @@ export function SheetGrid({
   // ---------------------------------------------------------------- formula bar
   const active = cols[focus.c];
   const picked = summary ? sheet.summaries.find((s) => s.name === summary) : undefined;
+  // A picked summary's formula as it is being changed in the formula bar.
+  const [summaryDraft, setSummaryDraft] = useState<string | null>(null);
+  useEffect(() => setSummaryDraft(null), [summary]);
   const nameBox = picked ? picked.name : `${letters(focus.c)}${focus.r + 2}`;
   const barText = picked
-    ? `=${picked.formula}`
+    ? (summaryDraft ?? `=${picked.formula}`)
     : editing
       ? editing.text
       : isComputed(active)
         ? `=${active.formula}`
-        : rawText(valueAt(focus.r, focus.c));
+        : rawText(valueAt(focus.r, focus.c), active);
+
+  const commitSummary = () => {
+    if (picked && summaryDraft !== null && summaryDraft.trim() !== `=${picked.formula}`) {
+      saveSummary(picked.name, summaryDraft);
+    }
+    setSummaryDraft(null);
+  };
+
+  const summaryKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    e.stopPropagation();
+    if (e.key === "Enter") {
+      e.preventDefault();
+      commitSummary();
+      gridRef.current?.focus({ preventScroll: true });
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      setSummaryDraft(null);
+      gridRef.current?.focus({ preventScroll: true });
+    }
+  };
 
   const editorKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     const ed = editingRef.current;
@@ -702,7 +870,7 @@ export function SheetGrid({
   }, [editing?.r, editing?.c, editing?.text]);
 
   // ---------------------------------------------------------------- render
-  const totalWidth = GUTTER + cols.reduce((s, _, c) => s + width(c), 0);
+  const totalWidth = GUTTER + cols.reduce((s, _, c) => s + width(c), 0) + ADD_W;
   const status = error
     ? error
     : saving
@@ -728,20 +896,24 @@ export function SheetGrid({
           ref={barRef}
           aria-label="Formula bar"
           value={barText}
-          readOnly={!!picked || isComputed(active)}
           onFocus={() => {
             if (!editingRef.current && !picked) startEdit(focus, null, "bar");
           }}
           onChange={(e) => {
+            if (picked) {
+              setSummaryDraft(e.target.value);
+              return;
+            }
             const ed = editingRef.current;
             if (ed) setEditing({ ...ed, text: e.target.value, typed: false });
           }}
-          onKeyDown={editorKeyDown}
+          onKeyDown={picked ? summaryKeyDown : editorKeyDown}
           onBlur={() => {
-            if (editingRef.current?.from === "bar") commit();
+            if (picked) commitSummary();
+            else if (editingRef.current?.from === "bar") commit();
           }}
           className={`border-hairline text-ink min-w-0 flex-1 rounded-md border px-2 py-1 font-mono text-xs outline-none focus:border-accent ${
-            picked || isComputed(active) ? "bg-canvas-soft text-ink-soft" : ""
+            picked || isComputed(active) ? "bg-canvas-soft" : ""
           }`}
         />
       </div>
@@ -774,6 +946,7 @@ export function SheetGrid({
             {cols.map((c, i) => (
               <col key={c.name} style={{ width: width(i) }} />
             ))}
+            <col style={{ width: ADD_W }} />
           </colgroup>
           <thead>
             {/* Column letters. */}
@@ -793,7 +966,7 @@ export function SheetGrid({
                   key={c.name}
                   onMouseDown={(e) => columnDown(e, i)}
                   className={`border-hairline text-muted relative sticky top-0 z-20 cursor-default border-r border-b text-center text-[11px] font-normal ${
-                    i >= left && i <= right ? "bg-accent/15 text-ink" : "bg-canvas-soft"
+                    i >= left && i <= right ? `${HEADER_PICKED} text-ink` : "bg-canvas-soft"
                   }`}
                 >
                   {letters(i)}
@@ -804,6 +977,10 @@ export function SheetGrid({
                   />
                 </th>
               ))}
+              <th
+                aria-hidden
+                className="border-hairline bg-canvas-soft sticky top-0 z-20 border-b"
+              />
             </tr>
             {/* Row 1: the column names. */}
             <tr style={{ height: ROW_H }}>
@@ -865,6 +1042,24 @@ export function SheetGrid({
                   </th>
                 );
               })}
+              <th
+                style={{ top: ROW_H }}
+                className="border-hairline bg-canvas sticky z-20 border-b text-center"
+              >
+                <button
+                  type="button"
+                  aria-label="Add a column"
+                  title="Add a column"
+                  onMouseDown={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    const r = e.currentTarget.getBoundingClientRect();
+                    setMenu({ kind: "add", x: r.right, y: r.bottom + 2 });
+                  }}
+                  className="text-muted hover:bg-canvas-soft hover:text-ink mx-auto flex h-[18px] w-[18px] items-center justify-center rounded"
+                >
+                  <Plus size={12} strokeWidth={2} />
+                </button>
+              </th>
             </tr>
           </thead>
           <tbody>
@@ -888,7 +1083,7 @@ export function SheetGrid({
                     }}
                     title={draft ? "Not saved yet: fill in the required cells" : undefined}
                     className={`border-hairline tnum sticky left-0 z-10 cursor-default border-r border-b text-center text-[11px] font-normal ${
-                      rowSelected ? "bg-accent/15 text-ink" : "bg-canvas-soft text-muted"
+                      rowSelected ? `${HEADER_PICKED} text-ink` : "bg-canvas-soft text-muted"
                     }`}
                   >
                     {draft ? `${r + 2}•` : r + 2}
@@ -953,7 +1148,7 @@ export function SheetGrid({
                             aria-label={`${c.name}, row ${r + 2}`}
                           />
                         ) : (
-                          <span className="block truncate">{displayText(v)}</span>
+                          <span className="block truncate">{displayText(v, c)}</span>
                         )}
                         {isActive && (
                           <span
@@ -1001,28 +1196,41 @@ export function SheetGrid({
         </table>
       </div>
 
-      {/* Summaries: the sheet's named totals. */}
-      {sheet.summaries.length > 0 && (
-        <div className="border-hairline-soft flex items-center gap-1.5 overflow-x-auto border-t px-3 py-1.5">
-          <span className="text-muted shrink-0 text-xs">Summaries</span>
-          {sheet.summaries.map((s) => (
-            <button
-              key={s.name}
-              type="button"
-              onClick={() => setSummary(summary === s.name ? null : s.name)}
-              title={`= ${s.formula}`}
-              className={`border-hairline flex shrink-0 items-baseline gap-1.5 rounded-md border px-2 py-0.5 text-xs ${
-                summary === s.name ? "border-accent bg-accent/10" : "hover:bg-canvas-soft"
-              }`}
-            >
-              <span className="text-muted">{s.name}</span>
-              <span className={`tnum font-semibold ${isError(s.value) ? "text-red-600" : "text-ink"}`}>
-                {displayText(s.value)}
-              </span>
-            </button>
-          ))}
-        </div>
-      )}
+      {/* Summaries: the sheet's named totals and constants. */}
+      <div className="border-hairline-soft flex items-center gap-1.5 overflow-x-auto border-t px-3 py-1.5">
+        <span className="text-muted shrink-0 text-xs">Summaries</span>
+        {sheet.summaries.map((s) => (
+          <button
+            key={s.name}
+            type="button"
+            onClick={() => setSummary(summary === s.name ? null : s.name)}
+            title={`= ${s.formula} · click to change it in the formula bar`}
+            className={`border-hairline flex shrink-0 items-baseline gap-1.5 rounded-md border px-2 py-0.5 text-xs ${
+              summary === s.name ? "border-accent bg-accent/10" : "hover:bg-canvas-soft"
+            }`}
+          >
+            <span className="text-muted">{s.name}</span>
+            <span className={`tnum font-semibold ${isError(s.value) ? "text-red-600" : "text-ink"}`}>
+              {displayText(s.value)}
+            </span>
+          </button>
+        ))}
+        {picked && (
+          <button
+            type="button"
+            aria-label={`Delete summary ${picked.name}`}
+            title={`Delete summary ${picked.name}`}
+            onClick={() => {
+              const name = picked.name;
+              sendStructure({ summaries: { remove: [name] } }, () => setSummary(null));
+            }}
+            className="text-muted hover:text-ink hover:bg-canvas-soft flex h-6 w-6 shrink-0 items-center justify-center rounded"
+          >
+            <Trash2 size={13} />
+          </button>
+        )}
+        <SummaryAdder onAdd={saveSummary} />
+      </div>
 
       {/* Status bar. */}
       <div className="border-hairline-soft bg-canvas-soft flex items-center gap-4 border-t px-3 py-1 text-xs">
@@ -1048,8 +1256,16 @@ export function SheetGrid({
       </div>
 
       {menu && (
-        <MenuLayer onClose={() => setMenu(null)} x={menu.x} y={menu.y} alignRight={menu.kind === "column"}>
-          {menu.kind === "cell" ? (
+        <MenuLayer onClose={() => setMenu(null)} x={menu.x} y={menu.y} alignRight={menu.kind !== "cell"}>
+          {menu.kind === "add" ? (
+            <ColumnForm
+              title="Add a column"
+              onSubmit={(spec) => {
+                insertColumn(spec);
+                setMenu(null);
+              }}
+            />
+          ) : menu.kind === "cell" ? (
             <>
               <MenuItem icon={<Copy size={14} />} label="Copy" hint="⌘C" onClick={() => { copyToClipboard(); setMenu(null); }} />
               <MenuItem icon={<Eraser size={14} />} label="Clear contents" hint="Del" onClick={() => { clearSelection(); setMenu(null); }} />
@@ -1082,6 +1298,33 @@ export function SheetGrid({
                   : undefined
               }
               onHidden={(out) => setHidden((h) => ({ ...h, [cols[menu.c].name]: out }))}
+              onRename={(to) => {
+                renameColumn(menu.c, to);
+                setMenu(null);
+              }}
+              onInsert={(spec, side) => {
+                insertColumn(spec, side === "left" ? cols[menu.c].name : cols[menu.c + 1]?.name);
+                setMenu(null);
+              }}
+              onRetype={(type) => {
+                changeColumns([{ op: "retype", column: cols[menu.c].name, type }]);
+                setMenu(null);
+              }}
+              onFormat={(format) => {
+                changeColumns([{ op: "format", column: cols[menu.c].name, format }]);
+                setMenu(null);
+              }}
+              onEditFormula={() => {
+                const c = menu.c;
+                setMenu(null);
+                select({ r: focus.r, c });
+                startEdit({ r: focus.r, c }, null, "bar");
+                requestAnimationFrame(() => barRef.current?.focus());
+              }}
+              onDelete={() => {
+                deleteColumn(menu.c);
+                setMenu(null);
+              }}
             />
           )}
         </MenuLayer>
@@ -1154,9 +1397,9 @@ function MenuLayer({
       <div className="fixed inset-0 z-[60]" onMouseDown={onClose} onContextMenu={(e) => { e.preventDefault(); onClose(); }} />
       <div
         role="menu"
-        className="border-hairline bg-canvas fixed z-[61] w-60 rounded-lg border py-1 text-[13px] shadow-xl"
+        className="border-hairline bg-canvas fixed z-[61] max-h-[calc(100vh-16px)] w-60 overflow-auto rounded-lg border py-1 text-[13px] shadow-xl"
         style={{
-          top: Math.min(y, window.innerHeight - 340),
+          top: Math.max(8, Math.min(y, window.innerHeight - 420)),
           left: Math.max(8, Math.min(alignRight ? x - 240 : x, window.innerWidth - 248)),
         }}
       >
@@ -1191,7 +1434,145 @@ function MenuItem({
   );
 }
 
-/** Sort a column, and filter it by its values as Excel's filter does. */
+type ColumnSpec = { name: string; type: ColumnType; formula?: string };
+
+const inputClass =
+  "border-hairline w-full rounded-md border px-2 py-1 text-xs outline-none focus:border-accent";
+
+/** A new column's name and type, or its formula, which makes it computed. */
+function ColumnForm({
+  title,
+  onSubmit,
+  onBack,
+}: {
+  title: string;
+  onSubmit: (spec: ColumnSpec) => void;
+  onBack?: () => void;
+}) {
+  const [name, setName] = useState("");
+  // Unpicked, a column with a formula is a number and one without is text.
+  const [picked, setType] = useState<ColumnType | null>(null);
+  const [formula, setFormula] = useState("");
+  const type = picked ?? (formula.trim() ? "number" : "text");
+  return (
+    <form
+      className="flex flex-col gap-2 px-3 py-2"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (name.trim()) onSubmit({ name, type, formula });
+      }}
+    >
+      <div className="text-ink text-xs font-semibold">{title}</div>
+      <input
+        autoFocus
+        value={name}
+        onChange={(e) => setName(e.target.value)}
+        placeholder="Name, e.g. unit_price"
+        className={inputClass}
+      />
+      <select
+        value={type}
+        onChange={(e) => setType(e.target.value as ColumnType)}
+        className={inputClass}
+        aria-label="Type"
+      >
+        {GRID_TYPES.map((t) => (
+          <option key={t} value={t}>
+            {t}
+          </option>
+        ))}
+      </select>
+      <input
+        value={formula}
+        onChange={(e) => setFormula(e.target.value)}
+        placeholder="Formula (optional), e.g. =qty * price"
+        className={`${inputClass} font-mono`}
+      />
+      <div className="flex justify-end gap-2">
+        {onBack && (
+          <button type="button" onClick={onBack} className="text-muted hover:text-ink text-xs">
+            Back
+          </button>
+        )}
+        <button
+          type="submit"
+          disabled={!name.trim()}
+          className="bg-accent text-on-primary rounded-md px-2.5 py-1 text-xs disabled:opacity-40"
+        >
+          Add column
+        </button>
+      </div>
+    </form>
+  );
+}
+
+/** A button that opens a small form for a new summary: a name and its formula. */
+function SummaryAdder({ onAdd }: { onAdd: (name: string, formula: string, done: () => void) => void }) {
+  const [open, setOpen] = useState(false);
+  const [name, setName] = useState("");
+  const [formula, setFormula] = useState("");
+  if (!open) {
+    return (
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        className="text-muted hover:text-ink hover:bg-canvas-soft flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-xs"
+      >
+        <Plus size={12} /> Add
+      </button>
+    );
+  }
+  const close = () => {
+    setOpen(false);
+    setName("");
+    setFormula("");
+  };
+  return (
+    <form
+      className="flex shrink-0 items-center gap-1.5"
+      onSubmit={(e) => {
+        e.preventDefault();
+        onAdd(name, formula, close);
+      }}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.key === "Escape") close();
+      }}
+    >
+      <input
+        autoFocus
+        value={name}
+        onChange={(e) => setName(e.target.value)}
+        placeholder="total_profit"
+        aria-label="Summary name"
+        className="border-hairline w-28 rounded-md border px-1.5 py-0.5 text-xs outline-none focus:border-accent"
+      />
+      <span className="text-muted text-xs">=</span>
+      <input
+        value={formula}
+        onChange={(e) => setFormula(e.target.value)}
+        placeholder="SUM(profit) or 0.18"
+        aria-label="Summary formula"
+        className="border-hairline w-40 rounded-md border px-1.5 py-0.5 font-mono text-xs outline-none focus:border-accent"
+      />
+      <button
+        type="submit"
+        disabled={!name.trim() || !formula.trim()}
+        className="bg-accent text-on-primary rounded-md px-2 py-0.5 text-xs disabled:opacity-40"
+      >
+        Save
+      </button>
+      <button type="button" onClick={close} className="text-muted hover:text-ink text-xs">
+        Cancel
+      </button>
+    </form>
+  );
+}
+
+/**
+ * A column's menu: sort and filter it as Excel's filter does, and change the column
+ * itself: rename, insert beside it, retype, format, edit its formula, delete.
+ */
 function ColumnMenu({
   column,
   values,
@@ -1199,6 +1580,12 @@ function ColumnMenu({
   onSort,
   onClearSort,
   onHidden,
+  onRename,
+  onInsert,
+  onRetype,
+  onFormat,
+  onEditFormula,
+  onDelete,
 }: {
   column: Column;
   values: string[];
@@ -1206,7 +1593,16 @@ function ColumnMenu({
   onSort: (dir: 1 | -1) => void;
   onClearSort?: () => void;
   onHidden: (out: string[]) => void;
+  onRename: (to: string) => void;
+  onInsert: (spec: ColumnSpec, side: "left" | "right") => void;
+  onRetype: (type: ColumnType) => void;
+  onFormat: (format: NumberFormat | null) => void;
+  onEditFormula: () => void;
+  onDelete: () => void;
 }) {
+  const [mode, setMode] = useState<"main" | "rename" | "left" | "right">("main");
+  const [rename, setRename] = useState(column.name);
+  const [currency, setCurrency] = useState(column.format?.currency ?? DEFAULT_CURRENCY);
   const [search, setSearch] = useState("");
   const distinct = useMemo(
     () =>
@@ -1219,13 +1615,119 @@ function ColumnMenu({
     .filter((v) => v.toLowerCase().includes(search.trim().toLowerCase()))
     .slice(0, 500);
   const numeric = column.type === "number" || column.type === "date";
+  if (mode === "left" || mode === "right") {
+    return (
+      <ColumnForm
+        title={`Insert a column ${mode === "left" ? "before" : "after"} ${column.name}`}
+        onSubmit={(spec) => onInsert(spec, mode)}
+        onBack={() => setMode("main")}
+      />
+    );
+  }
+  if (mode === "rename") {
+    return (
+      <form
+        className="flex flex-col gap-2 px-3 py-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          onRename(rename);
+        }}
+      >
+        <div className="text-ink text-xs font-semibold">Rename {column.name}</div>
+        <input
+          autoFocus
+          value={rename}
+          onChange={(e) => setRename(e.target.value)}
+          className={inputClass}
+          aria-label="New name"
+        />
+        <div className="text-muted text-[11px]">Formulas that use it follow the new name.</div>
+        <div className="flex justify-end gap-2">
+          <button type="button" onClick={() => setMode("main")} className="text-muted hover:text-ink text-xs">
+            Back
+          </button>
+          <button type="submit" className="bg-accent text-on-primary rounded-md px-2.5 py-1 text-xs">
+            Rename
+          </button>
+        </div>
+      </form>
+    );
+  }
+  const computed = column.formula !== undefined;
   return (
     <>
       <div className="text-muted px-3 pt-1 pb-1.5 text-xs">
-        {column.formula !== undefined
-          ? `= ${column.formula}`
-          : `${column.type}${column.required ? ", required" : ""}`}
+        {computed ? `= ${column.formula}` : `${column.type}${column.required ? ", required" : ""}`}
       </div>
+      {computed && (
+        <MenuItem icon={<SquareFunction size={14} />} label="Edit formula" onClick={onEditFormula} />
+      )}
+      <MenuItem icon={<Pencil size={14} />} label="Rename column" onClick={() => setMode("rename")} />
+      <MenuItem
+        icon={<ArrowLeftToLine size={14} />}
+        label="Insert column left"
+        onClick={() => setMode("left")}
+      />
+      <MenuItem
+        icon={<ArrowRightToLine size={14} />}
+        label="Insert column right"
+        onClick={() => setMode("right")}
+      />
+      <MenuItem icon={<Trash2 size={14} />} label="Delete column" onClick={onDelete} />
+      {!computed && column.type !== "choice" && (
+        <label className="text-ink flex items-center gap-2.5 px-3 py-1.5">
+          <span className="text-muted w-14 text-xs">Type</span>
+          <select
+            value={column.type}
+            onChange={(e) => onRetype(e.target.value as ColumnType)}
+            className={inputClass}
+          >
+            {GRID_TYPES.map((t) => (
+              <option key={t} value={t}>
+                {t}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {column.type === "number" && (
+        <div className="flex flex-col gap-1.5 px-3 py-1.5">
+          <label className="flex items-center gap-2.5">
+            <span className="text-muted w-14 shrink-0 text-xs">Format</span>
+            <select
+              value={formatChoices(currency).findIndex((f) => sameFormat(f.format, column.format))}
+              onChange={(e) => onFormat(formatChoices(currency)[Number(e.target.value)].format)}
+              className={inputClass}
+            >
+              {column.format && formatChoices(currency).every((f) => !sameFormat(f.format, column.format)) && (
+                <option value={-1}>Custom</option>
+              )}
+              {formatChoices(currency).map((f, i) => (
+                <option key={f.label} value={i}>
+                  {f.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="flex items-center gap-2.5">
+            <span className="text-muted w-14 shrink-0 text-xs">Currency</span>
+            <input
+              value={currency}
+              maxLength={3}
+              onChange={(e) => setCurrency(e.target.value.toUpperCase())}
+              onKeyDown={(e) => {
+                e.stopPropagation();
+                if (e.key === "Enter" && /^[A-Z]{3}$/.test(currency)) {
+                  onFormat({ style: "currency", currency, ...(column.format?.decimals !== undefined ? { decimals: column.format.decimals } : {}) });
+                }
+              }}
+              className={`${inputClass} uppercase`}
+              aria-label="Currency code"
+            />
+          </label>
+        </div>
+      )}
+      <div className="border-hairline-soft my-1 border-t" />
       <MenuItem
         icon={<ArrowUpAZ size={14} />}
         label={numeric ? "Sort smallest to largest" : "Sort A to Z"}

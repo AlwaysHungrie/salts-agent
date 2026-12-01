@@ -21,6 +21,7 @@ export {
   type SheetEdit,
   type SheetPage,
   type SheetWrite,
+  type StructureEdit,
   type SummaryValue,
   type ListSummary,
   type UserList,

@@ -15,6 +15,24 @@ export type SheetEdit = {
   remove?: number[];
 };
 
+export type NumberFormat = NonNullable<Column["format"]>;
+
+/** One change to a sheet's columns, as the server takes it. */
+export type ColumnChange =
+  | { op: "add"; name: string; type: ColumnType; before?: string; formula?: string }
+  | { op: "rename"; column: string; to: string }
+  | { op: "retype"; column: string; type: ColumnType; options?: string[] }
+  | { op: "remove"; column: string }
+  | { op: "move"; column: string; before?: string }
+  | { op: "format"; column: string; format: NumberFormat | null }
+  | { op: "set_formula"; column: string; formula: string };
+
+/** What the server takes to change a sheet's columns and summaries. */
+export type StructureEdit = {
+  columns?: ColumnChange[];
+  summaries?: { set?: { name: string; formula: string }[]; remove?: string[] };
+};
+
 /** Spreadsheet column letters for a 0-based index: 0 → A, 26 → AA. */
 export function letters(i: number): string {
   let s = "";
@@ -30,26 +48,81 @@ export const isComputed = (c: Column) => c.formula !== undefined;
 export const isError = (v: SheetCell) =>
   typeof v === "string" && /^#[A-Z0-9/]+[!?]?$/.test(v) && v !== "#";
 
-/** A cell as text to edit or copy: TRUE/FALSE for booleans, numbers unformatted. */
-export function rawText(v: SheetCell): string {
+/**
+ * A cell as text to edit or copy: TRUE/FALSE for booleans, numbers unformatted, except
+ * that a percent column's 0.18 reads 18%, as in Excel's formula bar.
+ */
+export function rawText(v: SheetCell, column?: Column): string {
   if (v === null || v === undefined) return "";
   if (typeof v === "boolean") return v ? "TRUE" : "FALSE";
+  if (typeof v === "number" && column?.format?.style === "percent") {
+    return `${Number((v * 100).toPrecision(12))}%`;
+  }
   return String(v);
 }
 
-const numberFormat = new Intl.NumberFormat(undefined, { maximumFractionDigits: 10 });
+const plainNumber = new Intl.NumberFormat(undefined, { maximumFractionDigits: 10 });
+const formatters = new Map<string, Intl.NumberFormat>();
 
-/** A cell as the grid draws it. */
-export function displayText(v: SheetCell): string {
-  if (typeof v === "number") return numberFormat.format(v);
+/** The Intl formatter for a column's number format, made once per format. */
+function formatterFor(f: NumberFormat): Intl.NumberFormat {
+  const key = JSON.stringify(f);
+  let out = formatters.get(key);
+  if (!out) {
+    const digits =
+      f.decimals !== undefined
+        ? { minimumFractionDigits: f.decimals, maximumFractionDigits: f.decimals }
+        : f.style === "currency"
+          ? {}
+          : { maximumFractionDigits: 10 };
+    try {
+      out = new Intl.NumberFormat(undefined, {
+        style: f.style === "number" ? "decimal" : f.style,
+        ...(f.style === "currency" ? { currency: f.currency } : {}),
+        ...digits,
+      });
+    } catch {
+      out = plainNumber;
+    }
+    formatters.set(key, out);
+  }
+  return out;
+}
+
+/** A cell as the grid draws it: numbers in their column's format. */
+export function displayText(v: SheetCell, column?: Column): string {
+  if (typeof v === "number") {
+    return (column?.format ? formatterFor(column.format) : plainNumber).format(v);
+  }
   return rawText(v);
 }
+
+/** Formats offered for a number column, with how 1234.5 would look in each. */
+export function formatChoices(currency: string): { label: string; format: NumberFormat | null }[] {
+  return [
+    { label: "Plain", format: null },
+    { label: "Whole number", format: { style: "number", decimals: 0 } },
+    { label: "2 decimals", format: { style: "number", decimals: 2 } },
+    { label: `Currency (${currency})`, format: { style: "currency", currency } },
+    { label: "Percent", format: { style: "percent" } },
+  ];
+}
+
+/** Two formats are the same choice. */
+export const sameFormat = (a?: NumberFormat | null, b?: NumberFormat | null) =>
+  JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
 function ymd(y: number, m: number, d: number): string | null {
   const t = new Date(Date.UTC(y, m - 1, d));
   if (t.getUTCFullYear() !== y || t.getUTCMonth() !== m - 1 || t.getUTCDate() !== d) return null;
   return t.toISOString().slice(0, 10);
 }
+
+/**
+ * True when typed text is a formula: it starts with "=" and has more after it. Typed
+ * into a column, it becomes that column's formula, as an Excel table does.
+ */
+export const isFormulaText = (text: string) => /^=\s*\S/.test(text.trim());
 
 /** A typed date as yyyy-mm-dd, or null when it does not read as one. */
 export function parseDate(text: string, monthFirst: boolean): string | null {
@@ -81,11 +154,18 @@ export function parseDate(text: string, monthFirst: boolean): string | null {
  * What typed text is sent as for a column of `type`. Text that does not read as the
  * type is sent as it is, and the server says what it wants instead.
  */
-export function parseInput(type: ColumnType, text: string, monthFirst = false): unknown {
+export function parseInput(
+  type: ColumnType,
+  text: string,
+  monthFirst = false,
+  format?: NumberFormat
+): unknown {
   const t = text.trim();
   if (t === "") return null;
   if (type === "number") {
-    const s = t.replace(/[₹$€£,\s]/g, "");
+    const s0 = t.replace(/[₹$€£,\s]/g, "");
+    // In a percent column a bare 18 means 18%, as in Excel.
+    const s = format?.style === "percent" && !s0.endsWith("%") && s0 !== "" ? `${s0}%` : s0;
     const pct = s.endsWith("%");
     const core = pct ? s.slice(0, -1) : s;
     if (/^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$/i.test(core)) {
@@ -152,6 +232,7 @@ const csvCell = (s: string) => (/[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"
 
 /** The whole sheet as CSV: a header of column names, then every row. */
 export function sheetCsv(sheet: SheetView): string {
+  // Plain values, so another spreadsheet reads 0.18 and not "18%".
   const lines = [sheet.columns.map((c) => csvCell(c.name)).join(",")];
   for (const r of sheet.rows) {
     lines.push(sheet.columns.map((c) => csvCell(rawText(r.values[c.name] ?? null))).join(","));
