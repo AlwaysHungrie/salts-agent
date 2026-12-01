@@ -19,13 +19,22 @@ export type NumberFormat = NonNullable<Column["format"]>;
 
 /** One change to a sheet's columns, as the server takes it. */
 export type ColumnChange =
-  | { op: "add"; name: string; type: ColumnType; before?: string; formula?: string }
+  | {
+      op: "add";
+      name: string;
+      type: ColumnType;
+      before?: string;
+      formula?: string;
+      options?: string[];
+      format?: NumberFormat;
+    }
   | { op: "rename"; column: string; to: string }
-  | { op: "retype"; column: string; type: ColumnType; options?: string[] }
+  | { op: "retype"; column: string; type: ColumnType; required?: boolean; options?: string[] }
   | { op: "remove"; column: string }
   | { op: "move"; column: string; before?: string }
   | { op: "format"; column: string; format: NumberFormat | null }
-  | { op: "set_formula"; column: string; formula: string };
+  | { op: "set_formula"; column: string; formula: string }
+  | { op: "clear_formula"; column: string };
 
 /** What the server takes to change a sheet's columns and summaries. */
 export type StructureEdit = {
@@ -266,6 +275,133 @@ export function inverseEdit(before: SheetView, after: SheetView, edit: SheetEdit
       ),
     }));
   return { add, update, remove };
+}
+
+/** One step of an undo or redo: a change to rows, or to columns, summaries and pivots. */
+export type Step = { rows: SheetEdit } | { structure: StructureEdit };
+
+const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
+/** A column's values back as they were in `before`, for the rows that had one. */
+function restoreValues(before: SheetView, name: string): Step[] {
+  const update = before.rows
+    .filter((r) => (r.values[name] ?? null) !== null)
+    .map((r) => ({ id: r.id, values: { [name]: r.values[name] } }));
+  return update.length ? [{ rows: { update } }] : [];
+}
+
+/** The steps that undo one column change, worked out from the sheet before it. */
+function undoColumn(before: SheetView, change: ColumnChange): Step[] {
+  const cols = before.columns;
+  const at = (name: string) => cols.findIndex((c) => same(c.name, name));
+  const col = "column" in change ? cols[at(change.column)] : undefined;
+  const columns = (...changes: ColumnChange[]): Step => ({ structure: { columns: changes } });
+  switch (change.op) {
+    case "add":
+      return [columns({ op: "remove", column: change.name })];
+    case "rename":
+      return [columns({ op: "rename", column: change.to, to: col!.name })];
+    case "move": {
+      const next = cols[at(change.column) + 1]?.name;
+      return [columns({ op: "move", column: col!.name, ...(next ? { before: next } : {}) })];
+    }
+    case "format":
+      return [columns({ op: "format", column: col!.name, format: col!.format ?? null })];
+    case "set_formula":
+      return [
+        columns(
+          isComputed(col!)
+            ? { op: "set_formula", column: col!.name, formula: col!.formula! }
+            : { op: "clear_formula", column: col!.name }
+        ),
+      ];
+    case "clear_formula":
+      return [columns({ op: "set_formula", column: col!.name, formula: col!.formula! })];
+    case "retype":
+      return [
+        columns({
+          op: "retype",
+          column: col!.name,
+          type: col!.type,
+          required: col!.required,
+          ...(col!.options ? { options: col!.options } : {}),
+        }),
+        ...(isComputed(col!) ? [] : restoreValues(before, col!.name)),
+      ];
+    case "remove": {
+      const c = col!;
+      const next = cols[at(c.name) + 1]?.name;
+      // Added back without "required", its values put back, and only then required, as
+      // a required column cannot be added to rows that have no value for it yet.
+      return [
+        columns({
+          op: "add",
+          name: c.name,
+          type: c.type,
+          ...(next ? { before: next } : {}),
+          ...(c.formula !== undefined ? { formula: c.formula } : {}),
+          ...(c.options ? { options: c.options } : {}),
+          ...(c.format ? { format: c.format } : {}),
+        }),
+        ...(isComputed(c) ? [] : restoreValues(before, c.name)),
+        ...(c.required ? [columns({ op: "retype", column: c.name, type: c.type, required: true })] : []),
+      ];
+    }
+  }
+}
+
+/**
+ * Named things (summaries or pivots) back as they were: each one set is removed if it
+ * is new or set back if it was there, and each one removed is set back.
+ */
+function undoNamed<T extends { name: string }>(
+  was: T[],
+  change: { set?: { name: string }[]; remove?: string[] } | undefined
+): { set: T[]; remove: string[] } | null {
+  if (!change) return null;
+  const find = (name: string) => was.find((x) => same(x.name, name));
+  const set: T[] = [];
+  const remove: string[] = [];
+  for (const s of change.set ?? []) {
+    const old = find(s.name);
+    if (old) set.push(old);
+    else remove.push(s.name.trim());
+  }
+  for (const name of change.remove ?? []) {
+    const old = find(name);
+    if (old) set.push(old);
+  }
+  return { set, remove };
+}
+
+/**
+ * The steps that take a sheet back from a structure change to `before`: column changes
+ * undone last to first, then the summaries and pivots set back.
+ */
+export function inverseStructure(before: SheetView, edit: StructureEdit): Step[] {
+  const steps: Step[] = [];
+  const summaries = undoNamed(
+    before.summaries.map(({ name, formula }) => ({ name, formula })),
+    edit.summaries
+  );
+  const pivots = undoNamed(
+    (before.pivots ?? []).map(({ result: _r, ...def }) => def),
+    edit.pivots
+  );
+  if (summaries || pivots) {
+    steps.push({
+      structure: {
+        ...(summaries ? { summaries } : {}),
+        ...(pivots ? { pivots } : {}),
+      },
+    });
+  }
+  // With more than one column change, each is undone against the sheet before the batch:
+  // exact for the single changes the grid sends.
+  for (const change of [...(edit.columns ?? [])].reverse()) {
+    steps.push(...undoColumn(before, change));
+  }
+  return steps;
 }
 
 export const isEmptyEdit = (e: SheetEdit) =>

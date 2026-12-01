@@ -8,6 +8,8 @@ import { USER_LISTS_MIGRATIONS } from "../src/registry/user-lists";
 import { applyMigrations } from "../src/schema";
 import { listsIndex } from "../src/session/context";
 import { SHIPPED } from "./shipped";
+import { inverseStructure } from "../../frontend/src/lib/sheet-grid";
+import type { StructureEdit } from "../src/registry";
 
 /**
  * Sheets: lists of kind "sheet", with typed columns, computed columns and summaries,
@@ -1244,6 +1246,94 @@ describe("the user's own edits from the sheet grid", () => {
       lists,
       (o) => o.editStructure(id, { summaries: { remove: ["nope"] } }, SHEET),
       'there is no summary "nope"'
+    );
+  });
+});
+
+describe("undoing the grid's own structure changes", () => {
+  // The grid works out what takes a change back (frontend/src/lib/sheet-grid.ts); these
+  // replay each change and its undo against the real object, and expect the sheet back.
+  const ROWS = [
+    { date: "2026-11-23", product: "diary", qty: 3, price: 150, courier: 60 },
+    { date: "2026-11-24", product: "pen", qty: 10, price: 20, courier: 40, returned: true },
+  ];
+
+  async function roundTrip(edit: StructureEdit, setup?: (lists: Stub) => Promise<unknown>) {
+    const lists = listsOf();
+    await salesSheet(lists);
+    await lists.addRows("Sales", ROWS, SHEET);
+    await setup?.(lists);
+    const id = (await lists.index())[0].id;
+    const view = async () => (await lists.all()).find((l) => l.id === id)!.sheet!;
+    const before = await view();
+    await lists.editStructure(id, edit, SHEET);
+    expect(await view()).not.toEqual(before);
+    for (const step of inverseStructure(before as never, edit as never)) {
+      if ("rows" in step) await lists.editSheet(id, step.rows, SHEET);
+      else await lists.editStructure(id, step.structure as StructureEdit, SHEET);
+    }
+    expect(await view()).toEqual(before);
+  }
+
+  it("takes back each kind of column change", async () => {
+    await roundTrip({ columns: [{ op: "rename", column: "qty", to: "units" }] });
+    await roundTrip({ columns: [{ op: "add", name: "note", type: "text", before: "qty" }] });
+    await roundTrip({ columns: [{ op: "move", column: "date", before: "profit" }] });
+    await roundTrip({ columns: [{ op: "move", column: "profit", before: "date" }] });
+    await roundTrip({
+      columns: [{ op: "format", column: "price", format: { style: "currency", currency: "INR" } }],
+    });
+    await roundTrip({
+      columns: [{ op: "set_formula", column: "profit", formula: "qty * price" }],
+    });
+    await roundTrip({ columns: [{ op: "retype", column: "qty", type: "text" }] });
+  });
+
+  it("brings back a removed column with its place, values, formula and required", async () => {
+    // date is required and holds values in every row.
+    await roundTrip({ columns: [{ op: "remove", column: "date" }] });
+    await roundTrip({ columns: [{ op: "remove", column: "profit" }] });
+    await roundTrip({ columns: [{ op: "remove", column: "discount" }] }, async (lists) => {
+      await lists.defineColumns(
+        "Sales",
+        [
+          {
+            op: "add",
+            name: "discount",
+            type: "number",
+            format: { style: "number", decimals: 2 },
+            before: "returned",
+          },
+        ],
+        SHEET
+      );
+      const { rows } = await lists.readSheet("Sales", {}, SHEET);
+      await lists.updateRows("Sales", [{ id: rows[1].id, values: { discount: 2.5 } }], SHEET);
+    });
+  });
+
+  it("takes back summary and pivot changes, a renamed pivot included", async () => {
+    const withBoth = (lists: Stub) =>
+      Promise.all([
+        lists.setSummaries("Sales", [{ name: "total", formula: "SUM(profit)" }], [], SHEET),
+        lists.setPivots(
+          "Sales",
+          [{ name: "By product", group_by: "product", aggregates: [{ fn: "count" }] }],
+          [],
+          SHEET
+        ),
+      ]);
+    await roundTrip({ summaries: { set: [{ name: "rate", formula: "0.18" }] } }, withBoth);
+    await roundTrip({ summaries: { set: [{ name: "total", formula: "MAX(profit)" }] } }, withBoth);
+    await roundTrip({ summaries: { remove: ["total"] } }, withBoth);
+    await roundTrip(
+      {
+        pivots: {
+          set: [{ name: "Units", group_by: "product", aggregates: [{ fn: "sum", column: "qty" }] }],
+          remove: ["By product"],
+        },
+      },
+      withBoth
     );
   });
 });

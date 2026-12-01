@@ -31,7 +31,9 @@ import {
   type Column,
   type ColumnType,
   type NumberFormat,
+  inverseStructure,
   type SheetEdit,
+  type Step,
   type StructureEdit,
 } from "@/lib/sheet-grid";
 
@@ -191,8 +193,11 @@ export function SheetGrid({
     latest.current = list;
   }, [list]);
   const queue = useRef<Promise<void>>(Promise.resolve());
-  const undoStack = useRef<SheetEdit[]>([]);
-  const redoStack = useRef<SheetEdit[]>([]);
+  // Each entry undoes (or redoes) one change: the steps that take the sheet back,
+  // whether the change was to rows or to columns, summaries and pivots. Entries are
+  // replayed newest first, so a row edit is undone against the columns it was made with.
+  const undoStack = useRef<Step[][]>([]);
+  const redoStack = useRef<Step[][]>([]);
 
   const valueAt = (r: number, c: number): SheetCell => {
     const name = cols[c].name;
@@ -219,47 +224,68 @@ export function SheetGrid({
     [view]
   );
 
-  const send = (
-    edit: SheetEdit,
+  /** Save one step; answers with the sheet as it now is. */
+  const post = async (step: Step): Promise<UserList> => {
+    const [path, body] = "rows" in step ? ["rows", step.rows] : ["structure", step.structure];
+    const res = await fetch(
+      `/api/sessions/${encodeURIComponent(sessionId)}/lists/${list.id}/${path}`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      }
+    ).catch(() => null);
+    const json = (await res?.json().catch(() => null)) as
+      | { list?: UserList; error?: string }
+      | null;
+    if (!res?.ok || !json?.list) {
+      throw new Error(
+        json?.error ? explain(json.error) : "Not saved: the sheet could not be reached."
+      );
+    }
+    return json.list;
+  };
+
+  /**
+   * Save steps in order, after any still being saved, and record the steps that take
+   * them back: on the undo stack for a new change or a redo, on the redo stack for an
+   * undo. A step that fails stops the rest; what was saved before it is still recorded.
+   */
+  const run = (
+    steps: Step[],
     record: "new" | "undo" | "redo",
     keys: string[] = [],
     done?: () => void
   ) => {
-    if (isEmptyEdit(edit)) return;
+    if (steps.length === 0) return;
     setSaving((s) => s + 1);
     queue.current = queue.current.then(async () => {
-      const before = latest.current;
+      const back: Step[] = [];
       try {
-        const res = await fetch(
-          `/api/sessions/${encodeURIComponent(sessionId)}/lists/${list.id}/rows`,
-          {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify(edit),
-          }
-        ).catch(() => null);
-        const body = (await res?.json().catch(() => null)) as
-          | { list?: UserList; error?: string }
-          | null;
-        if (!res?.ok || !body?.list) {
-          throw new Error(
-            body?.error ? explain(body.error) : "Not saved: the sheet could not be reached."
+        for (const step of steps) {
+          const before = latest.current;
+          const after = await post(step);
+          latest.current = after;
+          back.unshift(
+            ...("rows" in step
+              ? [{ rows: inverseEdit(before.sheet!, after.sheet!, step.rows) }]
+              : inverseStructure(before.sheet!, step.structure))
           );
+          onSaved(after);
         }
-        const after = body.list;
-        latest.current = after;
-        const back = inverseEdit(before.sheet!, after.sheet!, edit);
-        if (record === "undo") redoStack.current.push(back);
-        else {
-          undoStack.current.push(back);
-          if (record === "new") redoStack.current = [];
-        }
-        onSaved(after);
         setError(null);
         done?.();
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err));
       } finally {
+        const taken = back.filter((s) => !("rows" in s) || !isEmptyEdit(s.rows));
+        if (taken.length) {
+          if (record === "undo") redoStack.current.push(taken);
+          else {
+            undoStack.current.push(taken);
+            if (record === "new") redoStack.current = [];
+          }
+        }
         if (keys.length) {
           setPending((p) => {
             const next = { ...p };
@@ -272,50 +298,22 @@ export function SheetGrid({
     });
   };
 
-  const undo = () => {
-    const edit = undoStack.current.pop();
-    if (edit) send(edit, "undo");
-  };
-  const redo = () => {
-    const edit = redoStack.current.pop();
-    if (edit) send(edit, "redo");
+  const send = (edit: SheetEdit, keys: string[] = [], done?: () => void) => {
+    if (!isEmptyEdit(edit)) run([{ rows: edit }], "new", keys, done);
   };
 
-  /** Save a change to the columns or summaries; the sheet comes back evaluated. */
-  const sendStructure = (edit: StructureEdit, done?: () => void) => {
-    setSaving((s) => s + 1);
-    queue.current = queue.current.then(async () => {
-      try {
-        const res = await fetch(
-          `/api/sessions/${encodeURIComponent(sessionId)}/lists/${list.id}/structure`,
-          {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify(edit),
-          }
-        ).catch(() => null);
-        const body = (await res?.json().catch(() => null)) as
-          | { list?: UserList; error?: string }
-          | null;
-        if (!res?.ok || !body?.list) {
-          throw new Error(
-            body?.error ? explain(body.error) : "Not saved: the sheet could not be reached."
-          );
-        }
-        latest.current = body.list;
-        // Undo replays row edits by column name, which a column change can invalidate.
-        undoStack.current = [];
-        redoStack.current = [];
-        onSaved(body.list);
-        setError(null);
-        done?.();
-      } catch (err) {
-        setError(err instanceof Error ? err.message : String(err));
-      } finally {
-        setSaving((s) => s - 1);
-      }
-    });
+  const undo = () => {
+    const steps = undoStack.current.pop();
+    if (steps) run(steps, "undo");
   };
+  const redo = () => {
+    const steps = redoStack.current.pop();
+    if (steps) run(steps, "redo");
+  };
+
+  /** Save a change to the columns, summaries or pivots; Ctrl+Z takes it back. */
+  const sendStructure = (edit: StructureEdit, done?: () => void) =>
+    run([{ structure: edit }], "new", [], done);
 
   const changeColumns = (columns: StructureEdit["columns"], done?: () => void) =>
     sendStructure({ columns }, done);
@@ -350,19 +348,12 @@ export function SheetGrid({
       },
     ]);
 
+  // Deleting asks nothing, as in Excel: Ctrl+Z brings the column back with its values.
   const deleteColumn = (c: number) => {
     const name = cols[c].name;
-    const filledRows = sheet.rows.filter((r) => (r.values[name] ?? null) !== null).length;
-    if (
-      !isComputed(cols[c]) &&
-      filledRows > 0 &&
-      !window.confirm(
-        `Delete column ${name} and its values in ${filledRows} ${filledRows === 1 ? "row" : "rows"}? This cannot be undone.`
-      )
-    ) {
-      return;
-    }
-    changeColumns([{ op: "remove", column: name }]);
+    changeColumns([{ op: "remove", column: name }], () =>
+      setNotice(`Deleted column ${name}. Press Ctrl+Z (⌘Z) to bring it back.`)
+    );
     select({ r: focus.r, c: Math.max(0, Math.min(focus.c, C - 2)) });
   };
 
@@ -438,7 +429,6 @@ export function SheetGrid({
         update: [...updates].map(([id, values]) => ({ id, values })),
         add: ready.map((b) => nextDrafts[b]),
       },
-      "new",
       Object.keys(optimistic),
       ready.length
         ? () =>
@@ -478,7 +468,7 @@ export function SheetGrid({
       }
       return out;
     });
-    if (ids.length) send({ remove: ids }, "new");
+    if (ids.length) send({ remove: ids });
     select({ r: top, c: focus.c });
   };
 
@@ -610,6 +600,24 @@ export function SheetGrid({
     while (inside(step(p)) && !has(p)) p = step(p);
     return p;
   };
+
+  // After a menu or a button, focus is on the page rather than the grid; undo and redo
+  // still work there, as long as nothing else holds the keyboard.
+  const undoRef = useRef({ undo, redo });
+  undoRef.current = { undo, redo };
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const idle = !document.activeElement || document.activeElement === document.body;
+      if (!idle || !(e.metaKey || e.ctrlKey) || e.altKey) return;
+      const k = e.key.toLowerCase();
+      if (k !== "z" && k !== "y") return;
+      e.preventDefault();
+      if (k === "y" || e.shiftKey) undoRef.current.redo();
+      else undoRef.current.undo();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (editingRef.current || menu) return;
