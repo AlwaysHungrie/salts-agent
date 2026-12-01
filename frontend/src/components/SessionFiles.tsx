@@ -421,7 +421,7 @@ export function SessionFiles({
                 <button
                   type="button"
                   onClick={() => void downloadXlsx(selectedList)}
-                  title="Excel workbook, with its formulas, summaries and pivots"
+                  title="Excel workbook, with its formulas and summaries"
                   className="border-hairline text-ink hover:bg-canvas-soft flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-sm font-medium transition"
                 >
                   <Download size={14} strokeWidth={1.75} />

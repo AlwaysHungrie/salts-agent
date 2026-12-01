@@ -1,4 +1,4 @@
-import type { SheetCell, SheetPivotDef, SheetView } from "./agent";
+import type { SheetCell, SheetView } from "./agent";
 
 /**
  * The pure half of the sheet grid: cell addresses, what typed text becomes, clipboard
@@ -40,7 +40,6 @@ export type ColumnChange =
 export type StructureEdit = {
   columns?: ColumnChange[];
   summaries?: { set?: { name: string; formula: string }[]; remove?: string[] };
-  pivots?: { set?: SheetPivotDef[]; remove?: string[] };
 };
 
 /** Spreadsheet column letters for a 0-based index: 0 → A, 26 → AA. */
@@ -277,7 +276,7 @@ export function inverseEdit(before: SheetView, after: SheetView, edit: SheetEdit
   return { add, update, remove };
 }
 
-/** One step of an undo or redo: a change to rows, or to columns, summaries and pivots. */
+/** One step of an undo or redo: a change to rows, or to columns and summaries. */
 export type Step = { rows: SheetEdit } | { structure: StructureEdit };
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
@@ -351,7 +350,7 @@ function undoColumn(before: SheetView, change: ColumnChange): Step[] {
 }
 
 /**
- * Named things (summaries or pivots) back as they were: each one set is removed if it
+ * Summaries back as they were: each one set is removed if it
  * is new or set back if it was there, and each one removed is set back.
  */
 function undoNamed<T extends { name: string }>(
@@ -376,7 +375,7 @@ function undoNamed<T extends { name: string }>(
 
 /**
  * The steps that take a sheet back from a structure change to `before`: column changes
- * undone last to first, then the summaries and pivots set back.
+ * undone last to first, then the summaries set back.
  */
 export function inverseStructure(before: SheetView, edit: StructureEdit): Step[] {
   const steps: Step[] = [];
@@ -384,18 +383,7 @@ export function inverseStructure(before: SheetView, edit: StructureEdit): Step[]
     before.summaries.map(({ name, formula }) => ({ name, formula })),
     edit.summaries
   );
-  const pivots = undoNamed(
-    (before.pivots ?? []).map(({ result: _r, ...def }) => def),
-    edit.pivots
-  );
-  if (summaries || pivots) {
-    steps.push({
-      structure: {
-        ...(summaries ? { summaries } : {}),
-        ...(pivots ? { pivots } : {}),
-      },
-    });
-  }
+  if (summaries) steps.push({ structure: { summaries } });
   // With more than one column change, each is undone against the sheet before the batch:
   // exact for the single changes the grid sends.
   for (const change of [...(edit.columns ?? [])].reverse()) {

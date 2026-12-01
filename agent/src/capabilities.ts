@@ -13,7 +13,6 @@ import type {
   SessionRegistry,
   SheetLimits,
   SheetPage,
-  SheetPivot,
   SheetWrite,
   SummaryValue,
   UserList,
@@ -27,7 +26,6 @@ import {
   FORMULA_FUNCTIONS,
   PERIODS,
   describeColumn,
-  describePivot,
   describeRow,
   showCell,
 } from "./registry/sheet";
@@ -160,7 +158,7 @@ export const TELEGRAM_WHITELIST_DEFAULTS = {
 /** How the model is to use its user's lists; see `systemPrompt` for the index it is shown. */
 export const LISTS_INSTRUCTIONS = [
   'You keep lists for the user: named lists of short entries, such as shopping, to-dos, books to read, places to visit, people to call or ideas. The same lists are shared by every one of the user\'s agents and conversations, so what you add here is there in their next chat. The lists that exist are named in this prompt with how many entries each holds; read_list shows a list\'s entries with their ids. Use the lists whenever the user wants something noted, tracked, ticked off or reviewed that belongs on one, even when they do not say "list": "we\'re out of milk" adds milk to the shopping list, "what do I still need to buy?" reads it. Before creating a list, check whether one already fits and use that; create a new one only for a new kind of thing, with a short plain name and a one-line description of what belongs on it. Read a list before editing or removing entries so you act on its current ids. Remove an entry once it is done or bought, unless the user wants it kept. Delete a whole list only when the user asks. Keep each entry to one item, written so it makes sense on its own. Do not use lists for one-off answers.',
-  'A list is either a doc (entries of text, as above) or a sheet: a small spreadsheet with typed columns (text, number, date as yyyy-mm-dd, bool, choice). Use a sheet for anything with amounts to total or compare, such as sales, expenses, stock or hours; use a doc for everything else. Before creating a sheet, propose its columns to the user and wait for them to confirm. Log each fact as one row with add_rows, e.g. "sold 3 diaries at 150 each, courier 60" is one row. A return, refund or anything else that happens later is a new row of its own, even when it concerns an earlier sale: never change the earlier row for it. Use update_rows only to correct a mistake in what was entered, and if you are not sure which it is, ask. Anything worked out from other values is a computed column (a row-level formula over the same row\'s columns, by name: profit = qty * price - courier) or a summary (a whole-sheet value: total_profit = SUM(profit)); never type a worked-out value into a row. Money is a plain number: put the currency in the sheet\'s description and give money columns a currency format (define_columns op format). A rate or other fixed value every row uses, such as tax_rate = 0.18, is a summary that computed columns use by name, so changing it changes every row. A breakdown the user wants to keep (profit by product, sales by month) is a pivot (set_pivots), which stays current; a one-off question is query_sheet. The user can also change columns, formulas and summaries in the sheet themselves; read the sheet again before relying on its columns. Answer every question about the numbers with read_sheet or query_sheet and quote the figures the tool returns: never do arithmetic yourself, not even a sum of two numbers. That includes your replies after a write: say what was recorded using the values the tool returned (the row\'s computed columns, the summaries after the change), and never add a running total, a "so far" figure or a worked sum such as "3 × 150 − 60" of your own. If the user wants a figure the tool did not give, call query_sheet. Call the tool first and report only what it returned: never state a row, a profit or a total before the tool has given it to you. The sheets in this prompt show their columns, summaries with current values and latest rows; read_sheet shows the rest.',
+  'A list is either a doc (entries of text, as above) or a sheet: a small spreadsheet with typed columns (text, number, date as yyyy-mm-dd, bool, choice). Use a sheet for anything with amounts to total or compare, such as sales, expenses, stock or hours; use a doc for everything else. Before creating a sheet, propose its columns to the user and wait for them to confirm. Log each fact as one row with add_rows, e.g. "sold 3 diaries at 150 each, courier 60" is one row. A return, refund or anything else that happens later is a new row of its own, even when it concerns an earlier sale: never change the earlier row for it. Use update_rows only to correct a mistake in what was entered, and if you are not sure which it is, ask. Anything worked out from other values is a computed column (a row-level formula over the same row\'s columns, by name: profit = qty * price - courier) or a summary (a whole-sheet value: total_profit = SUM(profit)); never type a worked-out value into a row. Money is a plain number: put the currency in the sheet\'s description and give money columns a currency format (define_columns op format). A rate or other fixed value every row uses, such as tax_rate = 0.18, is a summary that computed columns use by name, so changing it changes every row. The user can also change columns, formulas and summaries in the sheet themselves; read the sheet again before relying on its columns. Answer every question about the numbers with read_sheet or query_sheet and quote the figures the tool returns: never do arithmetic yourself, not even a sum of two numbers. That includes your replies after a write: say what was recorded using the values the tool returned (the row\'s computed columns, the summaries after the change), and never add a running total, a "so far" figure or a worked sum such as "3 × 150 − 60" of your own. If the user wants a figure the tool did not give, call query_sheet. Call the tool first and report only what it returned: never state a row, a profit or a total before the tool has given it to you. The sheets in this prompt show their columns, summaries with current values and latest rows; read_sheet shows the rest.',
   'Example: a seller says "track my diary sales". You propose: date (date), product (text), qty (number), price (number), courier (number), returned (bool), and profit = IF(returned, -courier, qty * price - courier). They agree, so create_list with kind "sheet" and those columns, then set_summaries total_profit = SUM(profit). "Sold 3 diaries at 150, courier 60" → add_rows [{date: today, product: "diary", qty: 3, price: 150, courier: 60}]. "1 of those diaries came back, courier 60" → add_rows [{date: today, product: "diary", qty: 1, price: 150, courier: 60, returned: true}], a new row, leaving the sale as it was. "Profit this week?" → query_sheet with aggregates [{fn: "sum", column: "profit"}] and a date range from this week\'s Monday; reply with the number it returns. "Which product loses money?" → query_sheet grouped by product.',
 ].join("\n\n");
 
@@ -443,7 +441,6 @@ export const CAPABILITIES: Capability[] = [
       "delete_list",
       "define_columns",
       "set_summaries",
-      "set_pivots",
       "add_rows",
       "update_rows",
       "remove_rows",
@@ -1616,72 +1613,6 @@ export const TOOLS: ToolSpec[] = [
     },
   },
   {
-    name: "set_pivots",
-    description:
-      "Add, change or remove a sheet's saved pivots: tables kept on the sheet that group its rows by one column (a date column by day, week, month or year) and total others, e.g. profit by product or sales by month. They stay current as rows change and the user sees each as a tab under the sheet. Use one when the user wants a breakdown to keep; for a one-off question use query_sheet. Returns every pivot with its figures.",
-    parameters: {
-      type: "object",
-      properties: {
-        name: { type: "string", description: "The sheet's name." },
-        set: {
-          type: "array",
-          description: "Pivots to add, or to change when the name exists.",
-          items: {
-            type: "object",
-            properties: {
-              name: { type: "string", description: "Shown on its tab, e.g. Profit by product." },
-              group_by: { type: "string", description: "The column rows are grouped by." },
-              period: {
-                type: "string",
-                enum: [...PERIODS],
-                description: "Buckets a date group_by.",
-              },
-              aggregates: {
-                type: "array",
-                items: {
-                  type: "object",
-                  properties: {
-                    fn: { type: "string", enum: [...AGGREGATE_FNS] },
-                    column: {
-                      type: "string",
-                      description: "A number column; count may leave it out.",
-                    },
-                  },
-                  required: ["fn"],
-                },
-              },
-            },
-            required: ["name", "group_by", "aggregates"],
-          },
-        },
-        remove: { type: "array", items: { type: "string" }, description: "Pivot names to remove." },
-      },
-      required: ["name"],
-    },
-    async run(args, ctx) {
-      const pivots = await (
-        await ctx.lists()
-      ).setPivots(
-        str(args.name),
-        (Array.isArray(args.set) ? args.set : []) as SheetPivot[],
-        (Array.isArray(args.remove) ? args.remove : []).map((r) => str(r)),
-        sheetLimits(ctx)
-      );
-      if (pivots.length === 0) return `"${listName(str(args.name))}" has no pivots now.`;
-      return pivots
-        .map((p) => {
-          const fmt = (values: unknown[]) =>
-            p.result.aggregates.map((a, i) => `${a} = ${showCell(values[i] as Cell)}`).join(", ");
-          return [
-            `Pivot ${describePivot(p)}`,
-            ...p.result.groups.map((g) => `  ${g.key} (${g.rows} rows): ${fmt(g.values)}`),
-            `  All ${p.result.total.rows} rows: ${fmt(p.result.total.values)}`,
-          ].join("\n");
-        })
-        .join("\n");
-    },
-  },
-  {
     name: "add_rows",
     description:
       "Add rows to a sheet: one object per row, keyed by column name. Leave computed columns out. All or none: if any row has a problem, none are added and every problem is listed. Returns the new rows with their ids and computed values, and the sheet's summaries after the change.",
@@ -2073,7 +2004,6 @@ export function describeSheetPage(page: SheetPage): string {
       `Summaries: ${page.summaries.map((s) => `${s.name} = ${s.formula} → ${showCell(s.value)}`).join("; ")}`
     );
   }
-  if (page.pivots.length) lines.push(`Pivots: ${page.pivots.map(describePivot).join("; ")}`);
   const filtered = page.matched !== page.total ? ` (${page.matched} of ${page.total} match)` : "";
   if (page.rows.length === 0) {
     lines.push(

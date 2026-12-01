@@ -498,7 +498,7 @@ that page renders, so a new capability needs no frontend change.
 | WhatsApp | a Meta app and number ([docs/whatsapp-setup.md](../docs/whatsapp-setup.md)) | — |
 | MCP servers | the server's URL, or a catalogue template | the server's own |
 | Private Memory | — | `remember`, `recall` |
-| User lists | — | `create_list`, `read_list`, `add_to_list`, `edit_list_item`, `remove_from_list`, `delete_list`; sheets: `define_columns`, `set_summaries`, `set_pivots`, `add_rows`, `update_rows`, `remove_rows`, `read_sheet`, `query_sheet` |
+| User lists | — | `create_list`, `read_list`, `add_to_list`, `edit_list_item`, `remove_from_list`, `delete_list`; sheets: `define_columns`, `set_summaries`, `add_rows`, `update_rows`, `remove_rows`, `read_sheet`, `query_sheet` |
 | Google Calendar | the deployment's Google OAuth client; the user connects their Google account | `list_calendars`, `list_calendar_events`, `create_calendar_event`, `update_calendar_event`, `delete_calendar_event` |
 | Wallet | networks (RPC URL and tokens) for balances and sends | `wallet_address`, `wallet_balance`, `wallet_transfer`, `send_transaction`, `sign_evm_transaction`, `sign_evm_typed_data`, `sign_solana_transaction` |
 
@@ -521,11 +521,7 @@ courier`, `amount * tax_rate`), never set by a row. A summary is a named whole-s
 formula (`total_profit = SUM(profit)`, `best = INDEX(product, MATCH(MAX(profit), profit,
 0))`) in which a column name stands for the whole column; a summary that is a plain value
 (`tax_rate = 0.18`) is a named constant the computed columns share. A rename carries into
-every formula, summary and pivot that uses the old name. A pivot is a saved grouping
-(`group_by` a column, a date column optionally per day/week/month/year, with `sum`,
-`count`, `avg`, `min` or `max` aggregates) worked out in code like `query_sheet` on every
-read; pivots count against `max_sheet_summaries`, and a column a pivot uses cannot be
-removed. Rows store input
+every formula and summary that uses the old name. Rows store input
 values only (by column id, so a rename leaves them alone); formulas are evaluated on
 every read by [HyperFormula](https://hyperformula.handsontable.com) (GPL-3.0, licence key
 `gpl-v3`), built from the stored rows and thrown away, with column names translated to
@@ -549,11 +545,10 @@ The user edits sheets from the Files dialog's grid through
 and answers with the sheet evaluated (400 with the problems when refused). Column and
 summary changes go through
 `POST /agents/session-agent/{sessionId}/lists/{listId}/structure` with `{ columns, summaries
-}`, the same changes as `define_columns` and `set_summaries`, plus `pivots: { set, remove }`
+}`, the same changes as `define_columns` and `set_summaries`
 (`UserLists.editStructure`). The Files dialog's Excel download is built in the browser
 ([frontend/src/lib/sheet-xlsx.ts](../frontend/src/lib/sheet-xlsx.ts)): computed columns
-and summaries become real Excel formulas with their evaluated values cached, pivots become
-worksheets of figures.
+and summaries become real Excel formulas with their evaluated values cached.
 Off while User lists is off; guests cannot reach either.
 
 **Google Calendar** connects one Google account per agent over OAuth (PKCE, offline
