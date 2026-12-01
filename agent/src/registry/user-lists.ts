@@ -10,8 +10,11 @@ import {
   evaluate,
   filterRows,
   groupRows,
+  checkPivots,
+  describePivot,
   isError,
   renameInFormula,
+  renameInPivot,
   showCell,
   type Aggregate,
   type Cell,
@@ -23,6 +26,8 @@ import {
   type RowFilter,
   type SheetColumn,
   type SheetLimits,
+  type SheetPivot,
+  type SheetPivotView,
   type SheetRow,
   type SheetSummaryDef,
   type SheetView,
@@ -90,6 +95,7 @@ export type ColumnChange =
 export type StructureEdit = {
   columns?: ColumnChange[];
   summaries?: { set?: SheetSummaryDef[]; remove?: string[] };
+  pivots?: { set?: SheetPivot[]; remove?: string[] };
 };
 
 /** The user's edits to a sheet's rows, applied together: removals, changes, additions. */
@@ -111,6 +117,7 @@ export type SheetPage = {
   description: string;
   columns: SheetColumn[];
   summaries: { name: string; formula: string; value: Cell }[];
+  pivots: SheetPivot[];
   rows: SheetRow[];
   /** Rows on the sheet, rows matching the filter, and where this page starts. */
   total: number;
@@ -163,15 +170,27 @@ export const USER_LISTS_MIGRATIONS: readonly Migration[] = [
       sql.exec(`CREATE INDEX IF NOT EXISTS sheet_rows_list ON sheet_rows (list_id, id)`);
     },
   },
+  {
+    // Saved pivots on a sheet; none on every sheet made before.
+    name: "sheet-pivots",
+    up: (sql) => {
+      sql.exec(`ALTER TABLE lists ADD COLUMN pivots TEXT NOT NULL DEFAULT '[]'`);
+    },
+  },
 ];
 
-type ListRow = Omit<ListSummary, "items" | "detail"> & { columns: string; summaries: string };
+type ListRow = Omit<ListSummary, "items" | "detail"> & {
+  columns: string;
+  summaries: string;
+  pivots: string;
+};
 
 /** A sheet as loaded for one call: its definition and stored rows. */
 type LoadedSheet = {
   list: ListRow;
   columns: SheetColumn[];
   summaries: SheetSummaryDef[];
+  pivots: SheetPivot[];
 };
 
 const lower = (s: string) => s.toLowerCase();
@@ -196,7 +215,7 @@ export class UserLists extends DurableObject {
 
   private findAny(name: string): ListRow {
     const row = this.rows<ListRow>(
-      `SELECT id, name, description, kind, updated_at, columns, summaries
+      `SELECT id, name, description, kind, updated_at, columns, summaries, pivots
        FROM lists WHERE name = ? LIMIT 1`,
       listName(name)
     )[0];
@@ -206,7 +225,7 @@ export class UserLists extends DurableObject {
 
   /** A doc by name; a sheet of that name is refused with the tools that fit it. */
   private find(name: string): Omit<ListSummary, "items" | "detail"> {
-    const { columns: _c, summaries: _s, ...row } = this.findAny(name);
+    const { columns: _c, summaries: _s, pivots: _p, ...row } = this.findAny(name);
     if (row.kind === "sheet") {
       throw new Error(
         `"${row.name}" is a sheet, not a list of entries; use read_sheet, add_rows, update_rows or remove_rows`
@@ -226,6 +245,7 @@ export class UserLists extends DurableObject {
       list,
       columns: JSON.parse(list.columns) as SheetColumn[],
       summaries: JSON.parse(list.summaries) as SheetSummaryDef[],
+      pivots: JSON.parse(list.pivots) as SheetPivot[],
     };
   }
 
@@ -275,8 +295,8 @@ export class UserLists extends DurableObject {
    */
   index(contextChars = 0): ListSummary[] {
     this.ensureSchema();
-    const lists = this.rows<ListSummary & { columns: string; summaries: string }>(
-      `SELECT l.id, l.name, l.description, l.kind, l.updated_at, l.columns, l.summaries,
+    const lists = this.rows<ListSummary & { columns: string; summaries: string; pivots: string }>(
+      `SELECT l.id, l.name, l.description, l.kind, l.updated_at, l.columns, l.summaries, l.pivots,
               CASE l.kind
                 WHEN 'sheet' THEN (SELECT COUNT(*) FROM sheet_rows r WHERE r.list_id = l.id)
                 ELSE (SELECT COUNT(*) FROM list_items i WHERE i.list_id = l.id)
@@ -284,12 +304,13 @@ export class UserLists extends DurableObject {
        FROM lists l ORDER BY l.updated_at DESC, l.id DESC`
     );
     let budget = contextChars;
-    return lists.map(({ columns, summaries, ...list }) => {
+    return lists.map(({ columns, summaries, pivots, ...list }) => {
       if (list.kind !== "sheet" || budget <= 0) return list;
       const sheet: LoadedSheet = {
-        list: { ...list, columns, summaries },
+        list: { ...list, columns, summaries, pivots },
         columns: JSON.parse(columns) as SheetColumn[],
         summaries: JSON.parse(summaries) as SheetSummaryDef[],
+        pivots: JSON.parse(pivots) as SheetPivot[],
       };
       const detail = sheetDetail(sheet, this.evaluated(sheet));
       budget -= detail.length;
@@ -307,7 +328,7 @@ export class UserLists extends DurableObject {
 
   /** A sheet as the files view shows it: evaluated, columns without their ids. */
   private sheetList(sheet: LoadedSheet): UserList {
-    const { columns: _c, summaries: _s, ...list } = sheet.list;
+    const { columns: _c, summaries: _s, pivots: _p, ...list } = sheet.list;
     const { rows, summaries } = this.evaluated(sheet);
     return {
       ...list,
@@ -316,6 +337,7 @@ export class UserLists extends DurableObject {
         columns: sheet.columns.map(({ id: _id, ...c }) => c),
         summaries: sheet.summaries.map((s) => ({ ...s, value: summaries[s.name] ?? null })),
         rows,
+        pivots: pivotTables(sheet, rows),
       },
     };
   }
@@ -471,6 +493,7 @@ export class UserLists extends DurableObject {
     if (!Array.isArray(changes) || changes.length === 0) throw new Error("no column changes given");
     const columns = sheet.columns.map((c) => ({ ...c }));
     const summaries = sheet.summaries.map((s) => ({ ...s }));
+    let pivots = sheet.pivots;
     let nextId = Math.max(0, ...columns.map((c) => c.id)) + 1;
     const stored = this.storedRows(sheet.list.id);
     const hasValues = (c: SheetColumn) =>
@@ -497,6 +520,7 @@ export class UserLists extends DurableObject {
                 other.formula = renameInFormula(other.formula, c.name, to);
             }
             for (const s of summaries) s.formula = renameInFormula(s.formula, c.name, to);
+            pivots = pivots.map((p) => renameInPivot(p, c.name, to));
             c.name = to;
             break;
           }
@@ -549,6 +573,7 @@ export class UserLists extends DurableObject {
       }
     });
     checkDefinition(columns, summaries, limits);
+    pivots = checkPivots(columns, pivots, limits);
 
     // Every existing row against the new definition, before anything is written.
     const problems: string[] = [];
@@ -578,9 +603,10 @@ export class UserLists extends DurableObject {
         );
       }
       this.ctx.storage.sql.exec(
-        `UPDATE lists SET columns = ?, summaries = ? WHERE id = ?`,
+        `UPDATE lists SET columns = ?, summaries = ?, pivots = ? WHERE id = ?`,
         JSON.stringify(columns),
         JSON.stringify(summaries),
+        JSON.stringify(pivots),
         sheet.list.id
       );
     });
@@ -639,6 +665,44 @@ export class UserLists extends DurableObject {
     );
     this.touch(sheet.list.id);
     return summaries.map((s) => ({ ...s, value: values[s.name] ?? null }));
+  }
+
+  /**
+   * Add, change or remove saved pivots, checked together against the columns. All or
+   * none. Returns every pivot with its table as the sheet now stands.
+   */
+  setPivots(
+    name: string,
+    set: SheetPivot[],
+    remove: string[],
+    limits: SheetLimits
+  ): SheetPivotView[] {
+    this.ensureSchema();
+    const sheet = this.findSheet(name);
+    const pivots = [...sheet.pivots];
+    for (const gone of remove ?? []) {
+      const i = pivots.findIndex((p) => lower(p.name) === lower(String(gone).trim()));
+      if (i < 0) {
+        throw new Error(
+          `there is no pivot "${gone}"; the pivots are: ${pivots.map((p) => p.name).join(", ") || "none"}`
+        );
+      }
+      pivots.splice(i, 1);
+    }
+    for (const p of set ?? []) {
+      const i = pivots.findIndex((x) => lower(x.name) === lower(String(p?.name ?? "").trim()));
+      if (i >= 0) pivots[i] = p;
+      else pivots.push(p);
+    }
+    const clean = checkPivots(sheet.columns, pivots, limits);
+    this.ctx.storage.sql.exec(
+      `UPDATE lists SET pivots = ? WHERE id = ?`,
+      JSON.stringify(clean),
+      sheet.list.id
+    );
+    this.touch(sheet.list.id);
+    const saved = { ...sheet, pivots: clean };
+    return pivotTables(saved, this.evaluated(saved).rows);
   }
 
   /** Check rows keyed by column name; every problem, or the data by column id. */
@@ -859,10 +923,15 @@ export class UserLists extends DurableObject {
     const row = this.rows<{ name: string }>(`SELECT name FROM lists WHERE id = ?`, Number(id))[0];
     if (!row) throw new Error("this list no longer exists");
     this.findSheet(row.name);
-    if (!edit?.columns?.length && !edit?.summaries) throw new Error("no changes given");
+    if (!edit?.columns?.length && !edit?.summaries && !edit?.pivots) {
+      throw new Error("no changes given");
+    }
     if (edit.columns?.length) this.defineColumns(row.name, edit.columns, limits);
     if (edit.summaries) {
       this.setSummaries(row.name, edit.summaries.set ?? [], edit.summaries.remove ?? [], limits);
+    }
+    if (edit.pivots) {
+      this.setPivots(row.name, edit.pivots.set ?? [], edit.pivots.remove ?? [], limits);
     }
     return this.sheetList(this.findSheet(row.name));
   }
@@ -887,6 +956,7 @@ export class UserLists extends DurableObject {
       description: sheet.list.description,
       columns: sheet.columns,
       summaries: sheet.summaries.map((s) => ({ ...s, value: summaries[s.name] ?? null })),
+      pivots: sheet.pivots,
       rows: matched.slice(offset, offset + limit),
       total: rows.length,
       matched: matched.length,
@@ -949,6 +1019,14 @@ function cleanFormat(f: NumberFormat): NumberFormat {
   return out;
 }
 
+/** Every saved pivot of a sheet with its table over `rows`. */
+function pivotTables(sheet: LoadedSheet, rows: SheetRow[]): SheetPivotView[] {
+  return sheet.pivots.map((p) => ({
+    ...p,
+    result: groupRows(sheet.columns, rows, p.group_by, p.aggregates, p.period),
+  }));
+}
+
 /** How many of a sheet's latest rows the per-turn index shows. */
 const INDEX_ROWS = 3;
 
@@ -964,6 +1042,9 @@ function sheetDetail(sheet: LoadedSheet, result: ReturnType<typeof evaluate>): s
     lines.push(
       `  summaries: ${summaries.map((s) => `${s.name} = ${s.formula} → ${showCell(result.summaries[s.name] ?? null)}`).join("; ")}`
     );
+  }
+  if (sheet.pivots.length) {
+    lines.push(`  pivots: ${sheet.pivots.map(describePivot).join("; ")}`);
   }
   if (n) {
     lines.push(`  latest rows: ${result.rows.slice(-INDEX_ROWS).map(describeRow).join(" | ")}`);
