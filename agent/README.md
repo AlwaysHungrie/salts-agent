@@ -509,7 +509,7 @@ that page renders, so a new capability needs no frontend change.
 | WhatsApp | a Meta app and number ([docs/whatsapp-setup.md](../docs/whatsapp-setup.md)) | — |
 | MCP servers | the server's URL, or a catalogue template | the server's own |
 | Private Memory | — | `remember`, `recall` |
-| User lists | — | `create_list`, `read_list`, `add_to_list`, `edit_list_item`, `remove_from_list`, `delete_list`; sheets: `define_columns`, `set_summaries`, `add_rows`, `update_rows`, `remove_rows`, `read_sheet`, `query_sheet` |
+| User lists | — | `create_list`, `read_list`, `add_to_list`, `edit_list_item`, `remove_from_list`, `delete_list` |
 | Google Calendar | the deployment's Google OAuth client; the user connects their Google account | `list_calendars`, `list_calendar_events`, `create_calendar_event`, `update_calendar_event`, `delete_calendar_event` |
 | Wallet | networks (RPC URL and tokens) for balances and sends | `wallet_address`, `wallet_balance`, `wallet_transfer`, `send_transaction`, `sign_evm_transaction`, `sign_evm_typed_data`, `sign_solana_transaction` |
 
@@ -521,46 +521,9 @@ instructions on when to use them; while it is off nothing is loaded and the tool
 offered. The files view shows the lists above the chat's own files. Ceilings are the
 `max_user_lists`, `max_list_items` and `max_list_item_chars` deployment settings.
 
-A list has a `kind`: `doc` (entries of text, as above; every list made before sheets is
-one) or `sheet`, a small spreadsheet ([src/registry/sheet.ts](src/registry/sheet.ts)).
-A sheet has ordered columns, each `text`, `number`, `date` (yyyy-mm-dd), `bool` or
-`choice` (fixed options), optionally required. A number column may carry a display
-`format` (`{style: number|currency|percent, decimals?, currency?}`); stored values and
-formulas see the plain number. A column with a `formula` is computed: a row-level
-expression over the same row's columns and the sheet's summaries by name (`qty * price -
-courier`, `amount * tax_rate`), never set by a row. A summary is a named whole-sheet
-formula (`total_profit = SUM(profit)`, `best = INDEX(product, MATCH(MAX(profit), profit,
-0))`) in which a column name stands for the whole column; a summary that is a plain value
-(`tax_rate = 0.18`) is a named constant the computed columns share. A rename carries into
-every formula and summary that uses the old name. Rows store input
-values only (by column id, so a rename leaves them alone); formulas are evaluated on
-every read by [HyperFormula](https://hyperformula.handsontable.com) (GPL-3.0, licence key
-`gpl-v3`), built from the stored rows and thrown away, with column names translated to
-cell references internally. Every write is checked in the object, all or none, with
-errors written for the model: unknown columns, wrong types, missing required values,
-choices outside the options; formulas with unknown names, cell references, functions
-outside the allow-list (`FORMULA_FUNCTIONS`), circular references or over the length
-limit; a retype or new required column that existing rows do not fit. An evaluation
-error in a cell (`#DIV/0!`) is returned as that string, never as 0, and carries into
-totals. `query_sheet` groups and aggregates in code over the evaluated rows. The
-per-turn index shows each sheet's columns, summaries with values and latest three rows
-until `lists_context_chars` is spent, then only its name and row count. Sheet ceilings:
-`max_sheet_columns`, `max_sheet_rows`, `max_sheet_summaries`, `max_formula_chars`,
-`max_sheet_cell_chars`, `sheet_read_page_rows`; docs and sheets count together against
-`max_user_lists`. A sheet at the shipped limits (5,000 rows × 30 columns) evaluates in
-about 1.2 s; `test/sheet-cpu.test.ts` guards it.
-
-The user edits sheets from the Files dialog's grid through
-`POST /agents/session-agent/{sessionId}/lists/{listId}/rows` with `{ add, update, remove }`:
-`UserLists.editSheet` applies all three in one transaction, checked like the tools' writes,
-and answers with the sheet evaluated (400 with the problems when refused). Column and
-summary changes go through
-`POST /agents/session-agent/{sessionId}/lists/{listId}/structure` with `{ columns, summaries
-}`, the same changes as `define_columns` and `set_summaries`
-(`UserLists.editStructure`). The Files dialog's Excel download is built in the browser
-([frontend/src/lib/sheet-xlsx.ts](../frontend/src/lib/sheet-xlsx.ts)): computed columns
-and summaries become real Excel formulas with their evaluated values cached.
-Off while User lists is off; guests cannot reach either.
+Lists used to have a second kind, `sheet` (a small spreadsheet). Sheets were removed; the
+`drop-sheets` migration deletes every stored sheet and its rows, and drops the columns and
+table only sheets used.
 
 **Google Calendar** connects one Google account per agent over OAuth (PKCE, offline
 access) and calls the Calendar REST API with its token. Google takes neither CIMD nor

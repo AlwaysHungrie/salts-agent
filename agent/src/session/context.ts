@@ -46,24 +46,19 @@ export const SUMMARY_PREAMBLE =
   "[Summary of the earlier part of this conversation, which was compacted to save context. The messages it covers are no longer shown.]";
 
 /**
- * The user's lists as the model sees them each turn, within `budget` characters. A doc
- * is its name and entry count; a sheet adds its columns, summaries with values and
- * latest rows while the budget lasts, then falls back to its name and row count.
- * Entries and older rows are read on demand, so a long list costs nothing until needed.
+ * The user's lists as the model sees them each turn, within `budget` characters: each
+ * list's name and entry count. Entries are read on demand, so a long list costs nothing
+ * until needed.
  */
 export function listsIndex(lists: ListSummary[], budget: number): string {
   if (lists.length === 0) return "Your user's lists: none yet.";
   const head = "Your user's lists:";
-  const tail = (left: number) => `…and ${left} more; ask read_list or read_sheet by name.`;
+  const tail = (left: number) => `…and ${left} more; ask read_list by name.`;
   let used = head.length;
   const lines: string[] = [];
   for (const l of lists) {
     const about = l.description ? `: ${l.description}` : "";
-    const short =
-      l.kind === "sheet"
-        ? `- ${l.name} (sheet, ${l.items} ${l.items === 1 ? "row" : "rows"})${about} — use read_sheet`
-        : `- ${l.name} (${l.items} ${l.items === 1 ? "entry" : "entries"})${about}`;
-    const line = l.detail && used + l.detail.length + 1 <= budget ? l.detail : short;
+    const line = `- ${l.name} (${l.items} ${l.items === 1 ? "entry" : "entries"})${about}`;
     if (used + line.length + 1 > budget) break;
     lines.push(line);
     used += line.length + 1;

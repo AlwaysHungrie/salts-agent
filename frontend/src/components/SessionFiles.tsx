@@ -8,13 +8,9 @@ import {
   Image as ImageIcon,
   ListChecks,
   Mic,
-  Table2,
   X,
 } from "lucide-react";
 import type { Attachment, UserList } from "@/lib/agent";
-import { sheetCsv } from "@/lib/sheet-grid";
-import { sheetXlsx } from "@/lib/sheet-xlsx";
-import { SheetGrid } from "./SheetGrid";
 import { formatBytes } from "@/lib/format";
 import { fileUrl, isAudio } from "./chat/files";
 import ReactMarkdown from "react-markdown";
@@ -87,45 +83,17 @@ function listText(list: UserList): string {
   return `${lines.join("\n")}\n`;
 }
 
-const isSheet = (list: UserList) => list.kind === "sheet" && !!list.sheet;
+const listFileName = (list: UserList) => `${list.name}.md`;
 
-const listFileName = (list: UserList) =>
-  isSheet(list) ? list.name : `${list.name}.md`;
-
-/** Build a sheet's Excel workbook in the browser and save it. */
-async function downloadXlsx(list: UserList) {
-  const bytes = await sheetXlsx(list.name, list.sheet!);
-  const url = URL.createObjectURL(
-    new Blob([bytes], {
-      type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-    })
-  );
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = `${list.name}.xlsx`;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 10_000);
-}
-
-/** What a list's CSV or Markdown download holds: a doc as Markdown, a sheet as CSV. */
-const listDownload = (list: UserList) =>
-  isSheet(list)
-    ? {
-        href: `data:text/csv;charset=utf-8,${encodeURIComponent(sheetCsv(list.sheet!))}`,
-        name: `${list.name}.csv`,
-      }
-    : {
-        href: `data:text/markdown;charset=utf-8,${encodeURIComponent(listText(list))}`,
-        name: listFileName(list),
-      };
+/** A list's download: its entries as Markdown. */
+const listDownload = (list: UserList) => ({
+  href: `data:text/markdown;charset=utf-8,${encodeURIComponent(listText(list))}`,
+  name: listFileName(list),
+});
 
 const entries = (n: number) => `${n} ${n === 1 ? "entry" : "entries"}`;
 
-/** How many entries a doc holds, or rows a sheet. */
-const listSize = (list: UserList) =>
-  isSheet(list)
-    ? `${list.sheet!.rows.length} ${list.sheet!.rows.length === 1 ? "row" : "rows"}`
-    : entries(list.items.length);
+const listSize = (list: UserList) => entries(list.items.length);
 
 const ICON = { size: 16, strokeWidth: 1.75, className: "shrink-0" };
 
@@ -182,31 +150,8 @@ function Row({
 const CHIP =
   "border-hairline text-muted hover:text-ink hover:bg-canvas flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium transition";
 
-/** A list's downloads, condensed for its side-list row: Excel and CSV, or Markdown. */
+/** A list's download, condensed for its side-list row. */
 function ListDownloads({ list }: { list: UserList }) {
-  if (isSheet(list)) {
-    return (
-      <>
-        <button
-          type="button"
-          onClick={() => void downloadXlsx(list)}
-          title="Excel workbook, with its formulas and summaries"
-          className={CHIP}
-        >
-          <Download size={11} strokeWidth={2} />
-          Excel
-        </button>
-        <a
-          href={listDownload(list).href}
-          download={listDownload(list).name}
-          title="Plain values as CSV"
-          className={CHIP}
-        >
-          CSV
-        </a>
-      </>
-    );
-  }
   return (
     <a
       href={listDownload(list).href}
@@ -345,7 +290,7 @@ function useFilesAndLists(sessionId: string) {
     };
   }, [sessionId]);
 
-  return { files, lists, setLists, failed, first };
+  return { files, lists, failed, first };
 }
 
 /**
@@ -361,7 +306,7 @@ export function SessionFiles({
   sessionId: string;
   onClose: () => void;
 }) {
-  const { files, lists, setLists, failed, first } = useFilesAndLists(sessionId);
+  const { files, lists, failed, first } = useFilesAndLists(sessionId);
   // A file's id, or `list:<id>` for a list.
   const [selectedId, setSelectedId] = useState<string | null>(null);
   // A wide screen has room for both, so it opens on the first entry.
@@ -446,13 +391,7 @@ export function SessionFiles({
                           key={l.id}
                           active={`list:${l.id}` === selectedId}
                           onClick={() => setSelectedId(`list:${l.id}`)}
-                          icon={
-                            isSheet(l) ? (
-                              <Table2 {...ICON} />
-                            ) : (
-                              <ListChecks {...ICON} />
-                            )
-                          }
+                          icon={<ListChecks {...ICON} />}
                           name={listFileName(l)}
                           detail={listSize(l)}
                           actions={<ListDownloads list={l} />}
@@ -514,27 +453,7 @@ export function SessionFiles({
                 </div>
               )}
             </div>
-            {selectedList && isSheet(selectedList) ? (
-              <div className="flex shrink-0 items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => void downloadXlsx(selectedList)}
-                  title="Excel workbook, with its formulas and summaries"
-                  className="border-hairline text-ink hover:bg-canvas-soft flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-sm font-medium transition"
-                >
-                  <Download size={14} strokeWidth={1.75} />
-                  <span className="hidden sm:inline">Excel</span>
-                </button>
-                <a
-                  href={listDownload(selectedList).href}
-                  download={listDownload(selectedList).name}
-                  title="Plain values as CSV"
-                  className="text-muted hover:text-ink rounded-full px-2 py-1.5 text-sm"
-                >
-                  CSV
-                </a>
-              </div>
-            ) : selected && (
+            {selected && (
               <a
                 href={
                   selectedFile
@@ -556,15 +475,6 @@ export function SessionFiles({
                 key={selectedFile.id}
                 sessionId={sessionId}
                 file={selectedFile}
-              />
-            ) : selectedList && isSheet(selectedList) ? (
-              <SheetGrid
-                key={selectedList.id}
-                sessionId={sessionId}
-                list={selectedList}
-                onSaved={(saved) =>
-                  setLists((ls) => ls.map((l) => (l.id === saved.id ? saved : l)))
-                }
               />
             ) : selectedList ? (
               <DocPreview

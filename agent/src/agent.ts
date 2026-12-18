@@ -10,7 +10,7 @@ import {
 } from "@cloudflare/think";
 import type { Schedule } from "agents";
 import type { UIMessage } from "ai";
-import { enabled, mcpServersForChat, sheetLimitsOf, type ScheduledTask } from "./capabilities";
+import { enabled, mcpServersForChat, type ScheduledTask } from "./capabilities";
 import { telegramInbound, whatsappInbound } from "./channel";
 import type { Env } from "./env";
 import type { McpServerRow } from "./mcp";
@@ -23,15 +23,7 @@ import {
   stripUnsupportedAnnotations,
   turnCost,
 } from "./openrouter";
-import {
-  agentIdOf,
-  type Config,
-  DEFAULT_CONFIG,
-  type ListSummary,
-  type Memory,
-  type SheetEdit,
-  type StructureEdit,
-} from "./registry";
+import { agentIdOf, type Config, DEFAULT_CONFIG, type ListSummary, type Memory } from "./registry";
 import { applyMigrations } from "./schema";
 import {
   drawnIds,
@@ -262,7 +254,7 @@ export class SessionAgent extends Think<Env> {
     // Off means not loaded at all: the model is told nothing about the lists.
     this.lists = enabled(this.currentConfig, "user_lists")
       ? await this.userLists()
-          .then((lists) => lists.index(this.currentSettings!.lists_context_chars))
+          .then((lists) => lists.index())
           .catch(() => [])
       : null;
     this.mcpServers = enabled(this.currentConfig, "mcp")
@@ -599,51 +591,6 @@ export class SessionAgent extends Think<Env> {
           enabled: this.lists !== null,
           lists: this.lists === null ? [] : await (await this.userLists()).all(),
         };
-      } else if (
-        request.method === "POST" &&
-        path === "lists" &&
-        route[1] &&
-        route[2] === "rows" &&
-        this.lists !== null
-      ) {
-        // The user's own edits from the sheet grid, all or none. A refused edit is the
-        // user's to fix, so it answers 400 with what was wrong.
-        try {
-          body = {
-            list: await (
-              await this.userLists()
-            ).editSheet(
-              Number(route[1]),
-              (await request.json()) as SheetEdit,
-              sheetLimitsOf(this.currentSettings!)
-            ),
-          };
-        } catch (err) {
-          status = 400;
-          body = { error: err instanceof Error ? err.message : String(err) };
-        }
-      } else if (
-        request.method === "POST" &&
-        path === "lists" &&
-        route[1] &&
-        route[2] === "structure" &&
-        this.lists !== null
-      ) {
-        // The user's own column and summary changes from the sheet grid.
-        try {
-          body = {
-            list: await (
-              await this.userLists()
-            ).editStructure(
-              Number(route[1]),
-              (await request.json()) as StructureEdit,
-              sheetLimitsOf(this.currentSettings!)
-            ),
-          };
-        } catch (err) {
-          status = 400;
-          body = { error: err instanceof Error ? err.message : String(err) };
-        }
       } else if (request.method === "GET" && path === "tasks") {
         body = { tasks: this.listTasks() };
       } else if (request.method === "DELETE" && path === "tasks" && route[1]) {

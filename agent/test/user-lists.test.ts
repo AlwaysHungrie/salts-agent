@@ -8,6 +8,8 @@ import {
   type ToolContext,
 } from "../src/capabilities";
 import { DEFAULT_CONFIG, type Config, type UserLists } from "../src/registry";
+import { USER_LISTS_MIGRATIONS } from "../src/registry/user-lists";
+import { applyMigrations } from "../src/schema";
 import { SHIPPED } from "./shipped";
 
 /**
@@ -98,6 +100,39 @@ describe("the UserLists object", () => {
     await listsOf("one@x.com").create("Mine", "", LIMITS);
     expect(await listsOf("two@x.com").index()).toEqual([]);
   });
+
+  it("deletes the sheets an account kept before sheets were removed, and keeps its lists", async () => {
+    const lists = listsOf();
+    await runInDurableObject(lists, (instance: UserLists, state) => {
+      // The schema as it stood with sheets: every step before the one that drops them.
+      const before = USER_LISTS_MIGRATIONS.findIndex((m) => m.name === "drop-sheets");
+      applyMigrations(state, USER_LISTS_MIGRATIONS.slice(0, before));
+      const sql = state.storage.sql;
+      sql.exec(
+        `INSERT INTO lists (id, name, kind, created_at, updated_at) VALUES (1, 'Calls', 'doc', 1, 1)`
+      );
+      sql.exec(`INSERT INTO list_items (list_id, text, created_at) VALUES (1, 'Mum', 1)`);
+      sql.exec(
+        `INSERT INTO lists (id, name, kind, columns, created_at, updated_at)
+         VALUES (2, 'Sales', 'sheet', '[{"id":1,"name":"qty","type":"number"}]', 2, 2)`
+      );
+      sql.exec(`INSERT INTO sheet_rows (list_id, data, created_at) VALUES (2, '{"1":3}', 2)`);
+
+      expect(instance.all()).toEqual([
+        { id: 1, name: "Calls", description: "", updated_at: 1, items: [{ id: 1, text: "Mum" }] },
+      ]);
+      const tables = sql
+        .exec(`SELECT name FROM sqlite_master WHERE type = 'table'`)
+        .toArray()
+        .map((t) => t.name);
+      expect(tables).not.toContain("sheet_rows");
+      const columns = sql
+        .exec(`PRAGMA table_info(lists)`)
+        .toArray()
+        .map((c) => c.name);
+      expect(columns).toEqual(["id", "name", "description", "created_at", "updated_at"]);
+    });
+  });
 });
 
 describe("the list tools", () => {
@@ -114,6 +149,7 @@ describe("the list tools", () => {
         "delete_list",
       ])
     );
+    expect(names(config({ cap_user_lists: 1 }))).not.toContain("read_sheet");
   });
 
   it("tell the model how to use the lists only while the capability is on", () => {

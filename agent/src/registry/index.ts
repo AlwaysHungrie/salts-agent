@@ -13,28 +13,8 @@ export { AgentDirectory } from "./agent-directory";
 export {
   UserLists,
   listName,
-  type ColumnChange,
-  type ColumnSpec,
   type ListItem,
-  type ListKind,
   type ListLimits,
-  type SheetEdit,
-  type SheetPage,
-  type SheetWrite,
-  type StructureEdit,
-  type SummaryValue,
   type ListSummary,
   type UserList,
 } from "./user-lists";
-export type {
-  Aggregate,
-  Cell,
-  DateRange,
-  Period,
-  QueryResult,
-  RowFilter,
-  SheetColumnView,
-  SheetLimits,
-  SheetRow,
-  SheetView,
-} from "./sheet";
