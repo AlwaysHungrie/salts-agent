@@ -7,11 +7,13 @@ import {
   enabled,
   mcpServerReady,
   mcpToolSpecs,
+  orderKey,
   runTool,
   type ToolContext,
   toolsFor,
 } from "../capabilities";
-import type { Config } from "../registry";
+import { qualifiedName } from "../mcp";
+import type { Config, ListSummary } from "../registry";
 import { base64ToBytes } from "../util/bytes";
 import {
   attachmentsOf,
@@ -33,6 +35,7 @@ import {
 } from "./documents";
 import { isPdf, isSheet, isTextLike, safeName, uploadPath } from "./files";
 import { inWords, textOf, toolNotesOf } from "./format";
+import { holdOrder } from "./orders";
 import { transcribeAttachment } from "./transcribe";
 import { type SearchDocument } from "./search";
 import type { Attachment, SessionHost } from "./types";
@@ -41,6 +44,39 @@ import { NO_TRAIN } from "../openrouter";
 /** What the model is told a compaction summary is, ahead of the summary itself. */
 export const SUMMARY_PREAMBLE =
   "[Summary of the earlier part of this conversation, which was compacted to save context. The messages it covers are no longer shown.]";
+
+/**
+ * The user's lists as the model sees them each turn, within `budget` characters. A doc
+ * is its name and entry count; a sheet adds its columns, summaries with values and
+ * latest rows while the budget lasts, then falls back to its name and row count.
+ * Entries and older rows are read on demand, so a long list costs nothing until needed.
+ */
+export function listsIndex(lists: ListSummary[], budget: number): string {
+  if (lists.length === 0) return "Your user's lists: none yet.";
+  const head = "Your user's lists:";
+  const tail = (left: number) => `…and ${left} more; ask read_list or read_sheet by name.`;
+  let used = head.length;
+  const lines: string[] = [];
+  for (const l of lists) {
+    const about = l.description ? `: ${l.description}` : "";
+    const short =
+      l.kind === "sheet"
+        ? `- ${l.name} (sheet, ${l.items} ${l.items === 1 ? "row" : "rows"})${about} — use read_sheet`
+        : `- ${l.name} (${l.items} ${l.items === 1 ? "entry" : "entries"})${about}`;
+    const line = l.detail && used + l.detail.length + 1 <= budget ? l.detail : short;
+    if (used + line.length + 1 > budget) break;
+    lines.push(line);
+    used += line.length + 1;
+  }
+  if (lines.length < lists.length) {
+    // Room for the closing line, dropping shown lists until it fits.
+    while (lines.length > 0 && used + tail(lists.length - lines.length).length + 1 > budget) {
+      used -= lines.pop()!.length + 1;
+    }
+    lines.push(tail(lists.length - lines.length));
+  }
+  return `${head}\n${lines.join("\n")}`;
+}
 
 export function systemPrompt(host: SessionHost): string {
   // The deployment's line first. Blank is the owner choosing to say nothing.
@@ -70,21 +106,7 @@ export function systemPrompt(host: SessionHost): string {
     );
   }
   const lists = host.lists();
-  if (lists) {
-    // Names only: entries are read on demand, so a long list costs nothing until needed.
-    parts.push(
-      lists.length === 0
-        ? "Your user's lists: none yet."
-        : `Your user's lists:\n${lists
-            .map(
-              (l) =>
-                `- ${l.name} (${l.items} ${l.items === 1 ? "entry" : "entries"})${
-                  l.description ? `: ${l.description}` : ""
-                }`
-            )
-            .join("\n")}`
-    );
-  }
+  if (lists) parts.push(listsIndex(lists, host.settings().lists_context_chars));
   const ready = capabilityLabels(host.config());
   if (ready.length > 0) parts.push(`Capabilities available to you: ${ready.join(", ")}.`);
   parts.push(...capabilityInstructions(host.config()));
@@ -117,7 +139,7 @@ export function systemPrompt(host: SessionHost): string {
   // Said once here rather than as today's date, which would change the prompt and break
   // the cache every day: the time travels on each message instead (see `sentAt`).
   parts.push(
-    "Each user message starts with when it was sent, in UTC, like [Sent 2026-01-31 14:05 UTC]. Use it as the current date and time."
+    'Each user message starts with when it was sent, in the user\'s time zone, like [Sent Sat 2026-01-31 19:35 Asia/Kolkata, UTC+05:30] or [Sent Sat 2026-01-31 14:05 UTC]. Use it as the current date and time: "today" is that date.'
   );
   parts.push(
     "Files the user attaches are written to the workspace under uploads/, and every message names the ones it carries. Open one with the read tool when the question is about it."
@@ -178,16 +200,51 @@ export async function modelMessages(host: SessionHost, config: Config): Promise<
 }
 
 /**
- * When a user message was sent, as `[Sent YYYY-MM-DD HH:MM UTC]`, from the time its turn
- * opened. Fixed per message, so earlier turns render the same and stay cached. Empty for
- * a message with no recorded time (a compaction summary).
+ * When a user message was sent, from the time its turn opened, in the agent's time zone:
+ * `[Sent Tue 2026-12-01 04:06 Asia/Kolkata, UTC+05:30]`, or `[Sent Mon 2026-11-30 22:36 UTC]`
+ * with none set. Fixed per message, so earlier turns render the same and stay cached
+ * (until the zone is changed). Empty for a message with no recorded time (a compaction
+ * summary).
  */
 export function sentAt(host: SessionHost, messageId: string): string {
   const ts = host.exec<{ ts: number }>(`SELECT ts FROM usage WHERE message_id = ?`, messageId)[0]
     ?.ts;
   if (!ts) return "";
+  return `[Sent ${stampIn(ts, host.config().time_zone ?? "")}]`;
+}
+
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+/** A moment as `Ddd YYYY-MM-DD HH:MM` in `zone` with its name and offset; UTC when unset. */
+export function stampIn(ts: number, zone: string): string {
   const iso = new Date(ts).toISOString();
-  return `[Sent ${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC]`;
+  // The weekday is spelled out: a model cannot be trusted to work it out from a date,
+  // and "this week" depends on it.
+  const utc = `${WEEKDAYS[new Date(ts).getUTCDay()]} ${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC`;
+  if (!zone || zone === "UTC") return utc;
+  try {
+    const parts = Object.fromEntries(
+      new Intl.DateTimeFormat("en-US", {
+        timeZone: zone,
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+        hourCycle: "h23",
+        weekday: "short",
+        timeZoneName: "longOffset",
+      })
+        .formatToParts(new Date(ts))
+        .map((p) => [p.type, p.value])
+    );
+    // "GMT+05:30", or plain "GMT" at offset zero.
+    const offset = parts.timeZoneName === "GMT" ? "+00:00" : parts.timeZoneName.slice(3);
+    return `${parts.weekday} ${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute} ${zone}, UTC${offset}`;
+  } catch {
+    // A zone the runtime no longer knows: UTC is right, just not local.
+    return utc;
+  }
 }
 
 /**
@@ -494,6 +551,15 @@ export function toolContext(host: SessionHost, config: Config): ToolContext {
     documents: () => chatDocuments(host),
     similarities: (query, texts) => similarities(host, query, texts),
     latestFiles: () => latestFiles(host),
+    holdOrder: (server, tool, args) =>
+      holdOrder(
+        host,
+        server,
+        tool,
+        args,
+        orderKey(server, tool, args),
+        qualifiedName(server, tool)
+      ),
     sendVoiceNote: (bytes) => sendVoiceNote(host, bytes),
     schedule: async (when, prompt) => {
       const task = await host.scheduleTask(when, prompt);

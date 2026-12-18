@@ -8,11 +8,18 @@ import {
   Image as ImageIcon,
   ListChecks,
   Mic,
+  Table2,
   X,
 } from "lucide-react";
 import type { Attachment, UserList } from "@/lib/agent";
+import { sheetCsv } from "@/lib/sheet-grid";
+import { sheetXlsx } from "@/lib/sheet-xlsx";
+import { SheetGrid } from "./SheetGrid";
 import { formatBytes } from "@/lib/format";
 import { fileUrl, isAudio } from "./chat/files";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
+import { MARKDOWN_COMPONENTS } from "./chat/markdown";
 
 function KindIcon({ a, size = 16 }: { a: Attachment; size?: number }) {
   const props = { size, strokeWidth: 1.75, className: "shrink-0" };
@@ -80,9 +87,45 @@ function listText(list: UserList): string {
   return `${lines.join("\n")}\n`;
 }
 
-const listFileName = (list: UserList) => `${list.name}.md`;
+const isSheet = (list: UserList) => list.kind === "sheet" && !!list.sheet;
+
+const listFileName = (list: UserList) =>
+  isSheet(list) ? list.name : `${list.name}.md`;
+
+/** Build a sheet's Excel workbook in the browser and save it. */
+async function downloadXlsx(list: UserList) {
+  const bytes = await sheetXlsx(list.name, list.sheet!);
+  const url = URL.createObjectURL(
+    new Blob([bytes], {
+      type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    })
+  );
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `${list.name}.xlsx`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
+/** What a list's CSV or Markdown download holds: a doc as Markdown, a sheet as CSV. */
+const listDownload = (list: UserList) =>
+  isSheet(list)
+    ? {
+        href: `data:text/csv;charset=utf-8,${encodeURIComponent(sheetCsv(list.sheet!))}`,
+        name: `${list.name}.csv`,
+      }
+    : {
+        href: `data:text/markdown;charset=utf-8,${encodeURIComponent(listText(list))}`,
+        name: listFileName(list),
+      };
 
 const entries = (n: number) => `${n} ${n === 1 ? "entry" : "entries"}`;
+
+/** How many entries a doc holds, or rows a sheet. */
+const listSize = (list: UserList) =>
+  isSheet(list)
+    ? `${list.sheet!.rows.length} ${list.sheet!.rows.length === 1 ? "row" : "rows"}`
+    : entries(list.items.length);
 
 const ICON = { size: 16, strokeWidth: 1.75, className: "shrink-0" };
 
@@ -101,22 +144,27 @@ function Row({
   icon,
   name,
   detail,
+  actions,
 }: {
   active: boolean;
   onClick: () => void;
   icon: React.ReactNode;
   name: string;
   detail: string;
+  /** Small buttons at the row's end, such as its downloads. */
+  actions?: React.ReactNode;
 }) {
   return (
-    <li>
+    <li
+      className={`flex items-center rounded-xl transition ${
+        active ? "bg-field" : "hover:bg-canvas-soft"
+      }`}
+    >
       <button
         type="button"
         onClick={onClick}
         aria-current={active ? "true" : undefined}
-        className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm leading-[1.43] transition ${
-          active ? "bg-field text-ink" : "text-ink hover:bg-canvas-soft"
-        }`}
+        className="text-ink flex min-w-0 flex-1 items-center gap-3 px-3 py-2.5 text-left text-sm leading-[1.43]"
       >
         <span className="text-muted">{icon}</span>
         <span className="min-w-0 flex-1">
@@ -124,7 +172,93 @@ function Row({
           <span className="text-muted tnum block text-xs">{detail}</span>
         </span>
       </button>
+      {actions && (
+        <span className="flex shrink-0 items-center gap-1 pr-2">{actions}</span>
+      )}
     </li>
+  );
+}
+
+const CHIP =
+  "border-hairline text-muted hover:text-ink hover:bg-canvas flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium transition";
+
+/** A list's downloads, condensed for its side-list row: Excel and CSV, or Markdown. */
+function ListDownloads({ list }: { list: UserList }) {
+  if (isSheet(list)) {
+    return (
+      <>
+        <button
+          type="button"
+          onClick={() => void downloadXlsx(list)}
+          title="Excel workbook, with its formulas and summaries"
+          className={CHIP}
+        >
+          <Download size={11} strokeWidth={2} />
+          Excel
+        </button>
+        <a
+          href={listDownload(list).href}
+          download={listDownload(list).name}
+          title="Plain values as CSV"
+          className={CHIP}
+        >
+          CSV
+        </a>
+      </>
+    );
+  }
+  return (
+    <a
+      href={listDownload(list).href}
+      download={listDownload(list).name}
+      title="Download as Markdown"
+      className={CHIP}
+    >
+      <Download size={11} strokeWidth={2} />
+      MD
+    </a>
+  );
+}
+
+/** A doc, read only: its plain text, or its Markdown rendered. */
+function DocPreview({ sessionId, list }: { sessionId: string; list: UserList }) {
+  const [mode, setMode] = useState<"text" | "md">("text");
+  const text = listText(list);
+  const tab = (m: "text" | "md", label: string) => (
+    <button
+      type="button"
+      onClick={() => setMode(m)}
+      aria-pressed={mode === m}
+      className={`rounded-full px-2.5 py-0.5 text-xs font-medium transition ${
+        mode === m ? "bg-canvas text-ink shadow-sm" : "text-muted hover:text-ink"
+      }`}
+    >
+      {label}
+    </button>
+  );
+  return (
+    <div className="relative h-full">
+      <div className="bg-field absolute top-3 right-3 z-10 flex gap-0.5 rounded-full p-0.5">
+        {tab("text", "Text")}
+        {tab("md", "Markdown")}
+      </div>
+      <div className="h-full overflow-auto p-5 md:p-6">
+        {mode === "text" ? (
+          <pre className="text-ink font-mono text-[13px] leading-[1.6] break-words whitespace-pre-wrap">
+            {text}
+          </pre>
+        ) : (
+          <div className="text-ink text-sm leading-[1.6]">
+            <ReactMarkdown
+              remarkPlugins={[remarkGfm]}
+              components={MARKDOWN_COMPONENTS(sessionId)}
+            >
+              {text}
+            </ReactMarkdown>
+          </div>
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -211,7 +345,7 @@ function useFilesAndLists(sessionId: string) {
     };
   }, [sessionId]);
 
-  return { files, lists, failed, first };
+  return { files, lists, setLists, failed, first };
 }
 
 /**
@@ -227,7 +361,7 @@ export function SessionFiles({
   sessionId: string;
   onClose: () => void;
 }) {
-  const { files, lists, failed, first } = useFilesAndLists(sessionId);
+  const { files, lists, setLists, failed, first } = useFilesAndLists(sessionId);
   // A file's id, or `list:<id>` for a list.
   const [selectedId, setSelectedId] = useState<string | null>(null);
   // A wide screen has room for both, so it opens on the first entry.
@@ -286,7 +420,7 @@ export function SessionFiles({
         >
           <div className="flex items-center justify-between gap-2 px-5 pt-5 pb-3">
             <h2 className="text-ink text-lg font-[650] leading-[1.35]">
-              Files{files ? ` (${count})` : ""}
+              User Lists{files ? ` (${count})` : ""}
             </h2>
             <span className="md:hidden">{closeButton}</span>
           </div>
@@ -306,18 +440,22 @@ export function SessionFiles({
               <>
                 {lists.length > 0 && (
                   <>
-                    <GroupHeading>
-                      Lists · shared by all your agents
-                    </GroupHeading>
                     <ul className="mb-3 space-y-0.5">
                       {lists.map((l) => (
                         <Row
                           key={l.id}
                           active={`list:${l.id}` === selectedId}
                           onClick={() => setSelectedId(`list:${l.id}`)}
-                          icon={<ListChecks {...ICON} />}
+                          icon={
+                            isSheet(l) ? (
+                              <Table2 {...ICON} />
+                            ) : (
+                              <ListChecks {...ICON} />
+                            )
+                          }
                           name={listFileName(l)}
-                          detail={entries(l.items.length)}
+                          detail={listSize(l)}
+                          actions={<ListDownloads list={l} />}
                         />
                       ))}
                     </ul>
@@ -345,7 +483,13 @@ export function SessionFiles({
         <section
           className={`min-w-0 flex-1 flex-col md:flex ${selected ? "flex" : "hidden"}`}
         >
-          <div className="border-hairline-soft flex items-center gap-2 border-b px-3 py-3 md:px-5">
+          {/* A list has no header on a wide screen: its downloads sit in the side
+              list, and clicking outside closes. A phone keeps it for the way back. */}
+          <div
+            className={`border-hairline-soft flex items-center gap-2 border-b px-3 py-3 md:px-5 ${
+              selectedList ? "md:hidden" : ""
+            }`}
+          >
             {selected && (
               <button
                 onClick={() => setSelectedId(null)}
@@ -366,18 +510,38 @@ export function SessionFiles({
                 <div className="text-muted tnum text-xs">
                   {selectedFile
                     ? formatBytes(selectedFile.bytes)
-                    : `${entries(selectedList!.items.length)} · shared by all your agents`}
+                    : listSize(selectedList!)}
                 </div>
               )}
             </div>
-            {selected && (
+            {selectedList && isSheet(selectedList) ? (
+              <div className="flex shrink-0 items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => void downloadXlsx(selectedList)}
+                  title="Excel workbook, with its formulas and summaries"
+                  className="border-hairline text-ink hover:bg-canvas-soft flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-sm font-medium transition"
+                >
+                  <Download size={14} strokeWidth={1.75} />
+                  <span className="hidden sm:inline">Excel</span>
+                </button>
+                <a
+                  href={listDownload(selectedList).href}
+                  download={listDownload(selectedList).name}
+                  title="Plain values as CSV"
+                  className="text-muted hover:text-ink rounded-full px-2 py-1.5 text-sm"
+                >
+                  CSV
+                </a>
+              </div>
+            ) : selected && (
               <a
                 href={
                   selectedFile
                     ? fileUrl(sessionId, selectedFile.id)
-                    : `data:text/markdown;charset=utf-8,${encodeURIComponent(listText(selectedList!))}`
+                    : listDownload(selectedList!).href
                 }
-                download={selectedFile?.name ?? listFileName(selectedList!)}
+                download={selectedFile?.name ?? listDownload(selectedList!).name}
                 className="border-hairline text-ink hover:bg-canvas-soft flex shrink-0 items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-sm font-medium transition"
               >
                 <Download size={14} strokeWidth={1.75} />
@@ -393,12 +557,21 @@ export function SessionFiles({
                 sessionId={sessionId}
                 file={selectedFile}
               />
+            ) : selectedList && isSheet(selectedList) ? (
+              <SheetGrid
+                key={selectedList.id}
+                sessionId={sessionId}
+                list={selectedList}
+                onSaved={(saved) =>
+                  setLists((ls) => ls.map((l) => (l.id === saved.id ? saved : l)))
+                }
+              />
             ) : selectedList ? (
-              <div className="h-full overflow-auto p-5 md:p-6">
-                <pre className="text-ink font-mono text-[13px] leading-[1.6] break-words whitespace-pre-wrap">
-                  {listText(selectedList)}
-                </pre>
-              </div>
+              <DocPreview
+                key={selectedList.id}
+                sessionId={sessionId}
+                list={selectedList}
+              />
             ) : (
               <Notice>Choose a file to preview it.</Notice>
             )}

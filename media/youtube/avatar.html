@@ -1,0 +1,12 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<style>
+*{margin:0;padding:0}
+html,body{width:800px;height:800px;overflow:hidden;background:#141414}
+svg{display:block}
+</style></head><body>
+<!-- YouTube crops the 800x800 avatar to a circle and shows it as small as 98px.
+     Dark tile is full canvas; marks sit in the middle 30% so the circle crop never
+     reaches them and they keep clear padding on every side. -->
+<svg width="800" height="800" viewBox="0 0 32 32"><rect width="32" height="32" fill="#141414"/><g transform="translate(16 16) scale(0.75) translate(-16 -16)"><rect x="9.5" y="9.5" width="5" height="5" rx="1.5" fill="#fff"/><rect x="17.5" y="9.5" width="5" height="5" rx="1.5" fill="#fff" fill-opacity="0.45"/><rect x="9.5" y="17.5" width="5" height="5" rx="1.5" fill="#fff" fill-opacity="0.45"/><rect x="17.5" y="17.5" width="5" height="5" rx="1.5" fill="#fff"/></g></svg>
+</body></html>

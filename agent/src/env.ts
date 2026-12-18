@@ -35,6 +35,17 @@ export type Env = {
    * `!docs`, `!settings` and `!mcp` send. Unset, they say there is none.
    */
   APP_URL?: string;
+  /**
+   * The Google Cloud OAuth client (type "Web application") the Google Calendar capability
+   * connects through. Its authorized redirect URI is `<this Worker>/api/google/oauth/callback`.
+   * Unset, the capability cannot be connected.
+   */
+  GOOGLE_CLIENT_ID?: string;
+  GOOGLE_CLIENT_SECRET?: string;
+  /** Cloudflare Email Service binding (src/email.ts). Unset, no email can be sent. */
+  EMAIL?: SendEmail;
+  /** The address every email is sent from; its domain is onboarded for sending. */
+  EMAIL_FROM?: string;
   /** Telegram's API host. Only set to stand a local Bot API server in its place. */
   TELEGRAM_API_BASE?: string;
 

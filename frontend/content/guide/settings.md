@@ -33,6 +33,10 @@ The AI model that writes your agent's replies. Models marked **(no image)** cann
 
 Instructions your agent reads before every reply. Use them to tell it how you want it to answer, what it is for, or what it should know about you, for example "Answer in short paragraphs" or "I live in Mumbai and work as a teacher." Keep them short, since they are read, and paid for, with every reply.
 
+## Time zone
+
+Where you are, so your agent knows today's date and the time for you. It matters whenever you say "today", "this week" or "tomorrow at 9", and when your agent dates something it writes down, such as a sale in a sheet. The first time you chat with your agent on Salts, or open **Settings**, it is set to your browser's time zone. If you message your agent from somewhere else, change it here.
+
 ## Extended reasoning, Creativity, Reply length cap and Context window
 
 These change how the model answers:
@@ -46,7 +50,7 @@ We recommend leaving all four as they are until you have a reason to change them
 
 ## Key
 
-The key that pays for your agent's replies. Your agent cannot reply without one. Choose a key from AI credits by its nickname, or click the wallet icon at the end of the dropdown to add credits. See [What are AI credits](/guide/openrouter-wallet).
+The key that pays for your agent's replies. Your agent cannot reply without one. Choose a key from your Tokens Wallet by its nickname, or click the wallet icon at the end of the dropdown to add credits. See [What are AI credits](/guide/openrouter-wallet).
 
 ## Name
 

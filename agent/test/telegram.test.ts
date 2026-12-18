@@ -310,6 +310,20 @@ describe("what the channel seam buys", () => {
     // Spoken, not written: the words are in the note, not in a bubble.
     expect(sent.every((s) => s.text !== SPOKEN_TEXT)).toBe(true);
     expect(sent.some((s) => s.text === "Sent it.")).toBe(true);
+
+    // Read aloud by a text-to-speech model, on zero data retention endpoints only.
+    const speech = (await (await fetch("https://openrouter.ai/__speech")).json()) as {
+      input?: string;
+      voice?: string;
+      response_format?: string;
+      provider?: unknown;
+    }[];
+    const call = speech.filter((s) => s.input === SPOKEN_TEXT).at(-1);
+    expect(call).toMatchObject({
+      voice: "Kore",
+      response_format: "pcm",
+      provider: { data_collection: "deny", zdr: true },
+    });
   });
 
   it("sends a drawn image as a photo", async () => {

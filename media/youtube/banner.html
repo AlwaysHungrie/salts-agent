@@ -1,0 +1,30 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+/* YouTube banner: 2560x1440 canvas. Desktop shows only the 2560x423 middle strip;
+   mobile shows only the 1546x423 centre box. All text stays inside that box. */
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:2560px;height:1440px;overflow:hidden}
+body{background:#fff;color:#141414;font-family:Inter,-apple-system,sans-serif;position:relative;display:flex;align-items:center;justify-content:center}
+body::before{content:"";position:absolute;left:0;right:0;top:300px;height:700px;background:radial-gradient(ellipse at 50% 40%,#f2f2f2,rgba(255,255,255,0) 65%)}
+.sq{position:absolute;background:#f4f4f4;border-radius:32px}
+.c{position:relative;text-align:center;width:1546px}
+h1{font-size:92px;font-weight:700;line-height:1.08;letter-spacing:-0.025em}
+h1 .f{color:#cfcfcf}
+p{margin-top:30px;font-size:34px;color:#8a8a8a}
+p b{font-weight:600;color:#707070}
+</style></head><body>
+<!-- squares in the desktop strip (y 508-931), outside the mobile box (x 507-2053) -->
+<div class="sq" style="left:90px;top:540px;width:150px;height:150px;border-radius:38px"></div>
+<div class="sq" style="left:330px;top:800px;width:96px;height:96px"></div>
+<div class="sq" style="right:300px;top:530px;width:110px;height:110px"></div>
+<div class="sq" style="right:60px;top:760px;width:160px;height:160px;border-radius:40px"></div>
+<!-- extra squares only seen on TV (full canvas) -->
+<div class="sq" style="left:520px;top:160px;width:120px;height:120px;border-radius:30px"></div>
+<div class="sq" style="right:620px;top:1140px;width:130px;height:130px;border-radius:32px"></div>
+<div class="c">
+  <h1>Personal AI agents that<br>stay with you <span class="f">forever.</span></h1>
+  <p><b>salts.dev</b> &nbsp;·&nbsp; In your browser, Telegram &amp; WhatsApp</p>
+</div>
+</body></html>

@@ -6,13 +6,17 @@ import { fileBusinessRequest, handleAdmin } from "./routes/admin";
 import { handleAgents } from "./routes/agents";
 import { handleFleets } from "./routes/fleets";
 import { ROUTE_INDEX } from "./routes/index-page";
+import { handleGoogleOauthCallback } from "./routes/google-calendar";
 import { handleClientMetadata, handleOauthCallback } from "./routes/mcp-oauth";
 import { handleSaltsBrowser, handleSaltsMachine } from "./routes/salts";
 import { handleSearxngMcp, handleSearxngUrl } from "./routes/searxng";
 import { handleWebhook } from "./routes/telegram";
 import { handleWallet } from "./routes/wallet";
+import { handleAccount } from "./routes/account";
+import { handlePhoneNumbers } from "./routes/phone-numbers";
 import { handleRazorpayWebhook } from "./routes/card";
 import { handleWhatsappWebhook } from "./routes/whatsapp";
+import { handleTwilioSms } from "./routes/whatsapp-business";
 import { deploymentSettings, SettingsIncompleteError } from "./settings";
 import {
   apiKeyCaller,
@@ -111,7 +115,7 @@ function touchOnMessage(env: Env, ctx: ExecutionContext, segments: string[]) {
 
 /**
  * Routes matched before the identity gate, because their callers have no Clerk session:
- * the MCP OAuth redirect (state token), the OAuth client metadata document (public, read
+ * the MCP and Google OAuth redirects (state token), the OAuth client metadata document (public, read
  * by authorization servers) and the owner's admin routes (`API_SECRET`).
  */
 async function unauthenticatedRoute(
@@ -123,6 +127,9 @@ async function unauthenticatedRoute(
   const [first, second, third] = segments;
   if (first === "api" && second === "mcp" && third === "oauth" && segments[3] === "callback") {
     return await handleOauthCallback(url, env);
+  }
+  if (first === "api" && second === "google" && third === "oauth" && segments[3] === "callback") {
+    return await handleGoogleOauthCallback(url, env);
   }
   if (first === "oauth" && second === "client.json" && !third && request.method === "GET") {
     return handleClientMetadata(url);
@@ -154,6 +161,10 @@ async function channelRoute(
     third
   ) {
     return await handleWhatsappWebhook(request, env, ctx, url, third);
+  }
+  // Twilio posts texts to bought numbers here; the subaccount's signature is the proof.
+  if (method === "POST" && first === "twilio" && second === "sms" && third && !segments[3]) {
+    return await handleTwilioSms(request, env, third);
   }
   // Razorpay reports card payments here; the webhook secret's signature is the proof.
   if (method === "POST" && first === "razorpay" && second === "webhook" && !third) {
@@ -204,7 +215,11 @@ export default {
               ? await handleSaltsBrowser(request, env, segments)
               : segments[1] === "wallet"
                 ? await handleWallet(request, env, segments)
-                : undefined;
+                : segments[1] === "phone-numbers"
+                  ? await handlePhoneNumbers(request, env, segments)
+                  : segments[1] === "account"
+                    ? await handleAccount(request, env, segments)
+                    : undefined;
       if (handled) return handled;
     }
 

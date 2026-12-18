@@ -1,4 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
+import { deactivateAccount, deactivationBlockers } from "./directory-deactivate";
 import { applyMigrations } from "../schema";
 import type { DeploymentSettings, StoredSettings } from "../settings";
 import {
@@ -87,6 +88,23 @@ import {
   walletKeys,
 } from "./wallet";
 import {
+  addPhoneNumber,
+  agentPhoneNumber,
+  assignPhoneNumber,
+  clearAgentNumber,
+  dropNumber,
+  expiredNumbers,
+  fulfilNumber,
+  nextExpiry,
+  phoneNumber,
+  phoneNumbers,
+  removePhoneNumber,
+  renewNumber,
+  saveWhatsappSetup,
+} from "./phone-numbers";
+import { numberKeys, releaseNumber, twilioOpen, type TwilioKeys } from "../twilio";
+import { fulfilMessages, messageBalance, spendMessage } from "./message-balances";
+import {
   clearSettings,
   directorySettings,
   setSettings,
@@ -99,12 +117,18 @@ import type {
   BusinessRequestPage,
   FleetRow,
   MetadataFilter,
+  PhoneNumberKind,
+  PhoneNumberRow,
   UserDetail,
   UserPage,
   WalletKeyKind,
   WalletKeyRow,
   WalletPurchase,
+  WhatsappSetup,
 } from "./types";
+
+/** Meta's app, Embedded Signup configuration and Twilio's Partner Solution, by id. */
+export type WhatsappSignup = { app_id: string; config_id: string; solution_id: string };
 
 /**
  * The index of agents, in one well-known Durable Object (namespaces cannot be
@@ -307,6 +331,18 @@ export class AgentDirectory extends DurableObject {
   }
 
   /** How many agents `email` currently administers — the count `getAgentLimit` bounds. */
+  /** What stands in the way of `email` deactivating their account; empty when nothing. */
+  deactivationBlockers(email: string): string[] {
+    this.ensureSchema();
+    return deactivationBlockers(this.ctx.storage, email);
+  }
+
+  /** Clear the account's own rows, unless something still blocks it (see directory-deactivate.ts). */
+  deactivateAccount(email: string): { blockers: string[] } {
+    this.ensureSchema();
+    return deactivateAccount(this.ctx.storage, email);
+  }
+
   countByAdmin(email: string): number {
     this.ensureSchema();
     return countByAdmin(this.ctx.storage, email);
@@ -376,6 +412,7 @@ export class AgentDirectory extends DurableObject {
     this.ensureSchema();
     this.ctx.storage.sql.exec(`DELETE FROM salts_links WHERE agent_id = ?`, id);
     setWalletKeyUse(this.ctx.storage, id, "");
+    clearAgentNumber(this.ctx.storage, id);
     return removeAgent(this.ctx.storage, id);
   }
 
@@ -407,6 +444,168 @@ export class AgentDirectory extends DurableObject {
   approveBusinessRequest(id: string): { email: string; agent_limit: number } | undefined {
     this.ensureSchema();
     return approveBusinessRequest(this.ctx.storage, id);
+  }
+
+  // ─── Business Phone Numbers (see phone-numbers.ts) ──────────────────────────────
+
+  phoneNumbers(email: string): PhoneNumberRow[] {
+    this.ensureSchema();
+    return phoneNumbers(this.ctx.storage, email);
+  }
+
+  addPhoneNumber(
+    email: string,
+    entry: { number: string; kind: PhoneNumberKind },
+    max: number
+  ): PhoneNumberRow | { error: string } {
+    this.ensureSchema();
+    return addPhoneNumber(this.ctx.storage, email, entry, max);
+  }
+
+  /** Remove one of `email`'s numbers, returning it; undefined when it is not theirs. */
+  removePhoneNumber(email: string, id: string): PhoneNumberRow | undefined {
+    this.ensureSchema();
+    return removePhoneNumber(this.ctx.storage, email, id);
+  }
+
+  /** The number `agentId` answers on, whoever holds it. */
+  agentPhoneNumber(agentId: string): PhoneNumberRow | undefined {
+    this.ensureSchema();
+    return agentPhoneNumber(this.ctx.storage, agentId);
+  }
+
+  /** One number by its id, whoever holds it. */
+  phoneNumber(id: string): PhoneNumberRow | undefined {
+    this.ensureSchema();
+    return phoneNumber(this.ctx.storage, id);
+  }
+
+  /** Save part of a number's WhatsApp for Business setup. */
+  saveWhatsappSetup(id: string, patch: Partial<WhatsappSetup>) {
+    this.ensureSchema();
+    saveWhatsappSetup(this.ctx.storage, id, patch);
+  }
+
+  /** Give `agentId` one of `email`'s numbers (blank: none); see phone-numbers.ts. */
+  assignPhoneNumber(
+    email: string,
+    agentId: string,
+    numberId: string
+  ): PhoneNumberRow | undefined | { error: string } {
+    this.ensureSchema();
+    return assignPhoneNumber(this.ctx.storage, email, agentId, numberId);
+  }
+
+  /** Record a number bought for a paid purchase, and wake when its term ends. */
+  async fulfilNumber(
+    purchaseId: string,
+    bought: { sid: string; number: string },
+    term: number
+  ): Promise<PhoneNumberRow | undefined> {
+    this.ensureSchema();
+    const row = fulfilNumber(this.ctx.storage, purchaseId, bought, term, Date.now());
+    if (row) await this.scheduleExpiry();
+    return row;
+  }
+
+  /** More time on a number for a paid renewal; "gone" when it was released first. */
+  async renewNumber(purchaseId: string, term: number): Promise<PhoneNumberRow | "gone" | undefined> {
+    this.ensureSchema();
+    const row = renewNumber(this.ctx.storage, purchaseId, term, Date.now());
+    if (row && row !== "gone") await this.scheduleExpiry();
+    return row;
+  }
+
+  // ─── WhatsApp for Business message balance (see message-balances.ts) ────────────
+
+  /** How many messages `email`'s agents may still send on WhatsApp for Business. */
+  messageBalance(email: string): number {
+    this.ensureSchema();
+    return messageBalance(this.ctx.storage, email);
+  }
+
+  /** Take one message for an agent's reply; false when none are left. */
+  spendMessage(email: string): boolean {
+    this.ensureSchema();
+    return spendMessage(this.ctx.storage, email);
+  }
+
+  /** Put a paid pack's messages on its buyer's balance; the new balance. */
+  fulfilMessages(purchaseId: string): number | undefined {
+    this.ensureSchema();
+    return fulfilMessages(this.ctx.storage, purchaseId);
+  }
+
+  /** Twilio's account SID and API key; "" where not set. */
+  twilioKeys(): TwilioKeys {
+    this.ensureSchema();
+    return {
+      account_sid: deploymentValue(this.ctx.storage, "twilio_account_sid"),
+      api_key_sid: deploymentValue(this.ctx.storage, "twilio_api_key_sid"),
+      api_key_secret: deploymentValue(this.ctx.storage, "twilio_api_key_secret"),
+    };
+  }
+
+  /** Set any of the Twilio values; blank removes one. */
+  setTwilioKeys(values: Partial<TwilioKeys>) {
+    this.ensureSchema();
+    for (const [name, value] of Object.entries(values)) {
+      setDeploymentValue(this.ctx.storage, `twilio_${name}`, value ?? "");
+    }
+  }
+
+  /** Meta's Embedded Signup values the WhatsApp for Business card opens; "" where not set. */
+  whatsappSignup(): WhatsappSignup {
+    this.ensureSchema();
+    return {
+      app_id: deploymentValue(this.ctx.storage, "whatsapp_signup_app_id"),
+      config_id: deploymentValue(this.ctx.storage, "whatsapp_signup_config_id"),
+      solution_id: deploymentValue(this.ctx.storage, "whatsapp_signup_solution_id"),
+    };
+  }
+
+  /** Set any of the Embedded Signup values; blank removes one. */
+  setWhatsappSignup(values: Partial<WhatsappSignup>) {
+    this.ensureSchema();
+    for (const [name, value] of Object.entries(values)) {
+      setDeploymentValue(this.ctx.storage, `whatsapp_signup_${name}`, value ?? "");
+    }
+  }
+
+  /** Wake when the next bought number's term ends, unless already due to wake sooner. */
+  private async scheduleExpiry() {
+    const next = nextExpiry(this.ctx.storage);
+    if (next === undefined) return;
+    const current = await this.ctx.storage.getAlarm();
+    if (current === null || next < current) await this.ctx.storage.setAlarm(next);
+  }
+
+  /**
+   * Release every bought number whose paid time has run out, at Twilio and here, then
+   * wake again for the next. A number Twilio would not release yet is kept and tried
+   * again within the hour, so nothing is dropped here that still bills at Twilio.
+   */
+  async alarm() {
+    this.ensureSchema();
+    const now = Date.now();
+    const keys = this.twilioKeys();
+    let retry = false;
+    for (const row of expiredNumbers(this.ctx.storage, now)) {
+      if (!twilioOpen(keys)) {
+        retry = true;
+        break;
+      }
+      try {
+        await releaseNumber(numberKeys(keys, row), row.twilio_sid);
+        dropNumber(this.ctx.storage, row.id);
+      } catch {
+        retry = true;
+      }
+    }
+    const next = nextExpiry(this.ctx.storage);
+    const soon = retry ? now + 60 * 60 * 1000 : Infinity;
+    const at = Math.min(soon, next !== undefined && next > now ? next : Infinity);
+    if (at !== Infinity) await this.ctx.storage.setAlarm(at);
   }
 
   // ─── OpenRouter wallet (see wallet.ts) ──────────────────────────────────────────

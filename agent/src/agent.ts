@@ -1,3 +1,4 @@
+import { isTimeZone } from "./validation/config";
 import { createOpenAI } from "@ai-sdk/openai";
 import { Workspace } from "@cloudflare/shell";
 import {
@@ -9,7 +10,7 @@ import {
 } from "@cloudflare/think";
 import type { Schedule } from "agents";
 import type { UIMessage } from "ai";
-import { enabled, mcpServersForChat, type ScheduledTask } from "./capabilities";
+import { enabled, mcpServersForChat, sheetLimitsOf, type ScheduledTask } from "./capabilities";
 import { telegramInbound, whatsappInbound } from "./channel";
 import type { Env } from "./env";
 import type { McpServerRow } from "./mcp";
@@ -28,6 +29,8 @@ import {
   DEFAULT_CONFIG,
   type ListSummary,
   type Memory,
+  type SheetEdit,
+  type StructureEdit,
 } from "./registry";
 import { applyMigrations } from "./schema";
 import {
@@ -89,6 +92,13 @@ export const CALLER_KEY_HEADER = "x-openrouter-key";
  * servers for that turn (none, if it names none of them). Without it nothing changes.
  */
 export const MCP_SERVERS_HEADER = "x-mcp-servers";
+
+/**
+ * The sender's IANA time zone, which the web chat sends with every message. An agent
+ * with no time zone of its own adopts it, so its messages are stamped with the user's
+ * date from the first chat on, on every channel, without a trip to Settings.
+ */
+export const TIME_ZONE_HEADER = "x-time-zone";
 
 /** The servers a turn may use: all of them, or only those `names` lists (any case). */
 function onlyNamed(servers: McpServerRow[], names: string[] | null): McpServerRow[] {
@@ -157,6 +167,7 @@ export class SessionAgent extends Think<Env> {
     memories: () => this.memories,
     lists: () => this.lists,
     userLists: () => this.userLists(),
+    ownerEmail: () => this.ownerEmail(),
     mcpServers: () => this.mcpServers,
     modelSeesImages: (model) => this.modelSeesImages(model),
     openrouter: () => this.openrouter(),
@@ -217,13 +228,19 @@ export class SessionAgent extends Think<Env> {
    * The lists of the account that owns this agent: one object per owner, so every agent
    * the account holds shares them.
    */
-  private async userLists() {
+  /** The owner account's email, looked up once per object; "" when the agent has none. */
+  private async ownerEmail(): Promise<string> {
     if (this.owner === undefined) {
       const directory = this.env.AgentDirectory.get(this.env.AgentDirectory.idFromName("root"));
       this.owner = (await directory.get(this.agentId()))?.admin_email ?? "";
     }
-    if (!this.owner) throw new Error("this agent has no owner account to keep lists for");
-    return this.env.UserLists.get(this.env.UserLists.idFromName(this.owner));
+    return this.owner;
+  }
+
+  private async userLists() {
+    const owner = await this.ownerEmail();
+    if (!owner) throw new Error("this agent has no owner account to keep lists for");
+    return this.env.UserLists.get(this.env.UserLists.idFromName(owner));
   }
 
   /**
@@ -245,7 +262,7 @@ export class SessionAgent extends Think<Env> {
     // Off means not loaded at all: the model is told nothing about the lists.
     this.lists = enabled(this.currentConfig, "user_lists")
       ? await this.userLists()
-          .then((lists) => lists.index())
+          .then((lists) => lists.index(this.currentSettings!.lists_context_chars))
           .catch(() => [])
       : null;
     this.mcpServers = enabled(this.currentConfig, "mcp")
@@ -333,6 +350,20 @@ export class SessionAgent extends Think<Env> {
     } else if (path === "telegram" || path === "whatsapp") {
       this.clearCallerOptions();
     }
+  }
+
+  /** Set the agent's time zone from a chat's `TIME_ZONE_HEADER` while it has none. */
+  private async adoptTimeZone(request: Request, path: string) {
+    if (request.method !== "POST" || (path !== "stream" && path !== "chat")) return;
+    if (this.config().time_zone) return;
+    const zone = (request.headers.get(TIME_ZONE_HEADER) ?? "").trim();
+    if (!zone || zone === "UTC" || zone.length > 100 || !isTimeZone(zone)) return;
+    const settings = this.settings();
+    this.currentConfig = await this.registry().setConfig(
+      { time_zone: zone },
+      settings.default_model,
+      settings.config_defaults
+    );
   }
 
   private clearCallerOptions() {
@@ -510,6 +541,7 @@ export class SessionAgent extends Think<Env> {
     // Before the config, which the caller's MCP choice narrows.
     this.takeCallerOptions(request, path);
     await this.loadConfig();
+    await this.adoptTimeZone(request, path);
 
     // Streaming owns its own metering: the object stays billable until the last token.
     if (request.method === "POST" && path === "stream") {
@@ -567,6 +599,51 @@ export class SessionAgent extends Think<Env> {
           enabled: this.lists !== null,
           lists: this.lists === null ? [] : await (await this.userLists()).all(),
         };
+      } else if (
+        request.method === "POST" &&
+        path === "lists" &&
+        route[1] &&
+        route[2] === "rows" &&
+        this.lists !== null
+      ) {
+        // The user's own edits from the sheet grid, all or none. A refused edit is the
+        // user's to fix, so it answers 400 with what was wrong.
+        try {
+          body = {
+            list: await (
+              await this.userLists()
+            ).editSheet(
+              Number(route[1]),
+              (await request.json()) as SheetEdit,
+              sheetLimitsOf(this.currentSettings!)
+            ),
+          };
+        } catch (err) {
+          status = 400;
+          body = { error: err instanceof Error ? err.message : String(err) };
+        }
+      } else if (
+        request.method === "POST" &&
+        path === "lists" &&
+        route[1] &&
+        route[2] === "structure" &&
+        this.lists !== null
+      ) {
+        // The user's own column and summary changes from the sheet grid.
+        try {
+          body = {
+            list: await (
+              await this.userLists()
+            ).editStructure(
+              Number(route[1]),
+              (await request.json()) as StructureEdit,
+              sheetLimitsOf(this.currentSettings!)
+            ),
+          };
+        } catch (err) {
+          status = 400;
+          body = { error: err instanceof Error ? err.message : String(err) };
+        }
       } else if (request.method === "GET" && path === "tasks") {
         body = { tasks: this.listTasks() };
       } else if (request.method === "DELETE" && path === "tasks" && route[1]) {

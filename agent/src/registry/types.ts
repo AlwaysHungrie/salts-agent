@@ -16,6 +16,11 @@ export type Config = {
   /** Appended to the built-in system prompt. Empty means "no custom instructions". */
   system_prompt: string;
   /**
+   * The user's IANA time zone (`Asia/Kolkata`). Messages are stamped in it, so "today"
+   * is the user's date. Empty means UTC.
+   */
+  time_zone: string;
+  /**
    * The owner's notes: `private_notes` only the model reads; `public_notes` guests see
    * before starting (and the model is told). Longer than `system_prompt` on purpose.
    */
@@ -40,10 +45,12 @@ export type Config = {
   cap_memory: number;
   cap_telegram: number;
   cap_whatsapp: number;
+  cap_whatsapp_business: number;
   cap_mcp: number;
   cap_wallet: number;
   cap_youtube: number;
   cap_user_lists: number;
+  cap_google_calendar: number;
 
   /**
    * The agent's own OpenRouter key, billed for every call. No fallback: blank means the
@@ -110,6 +117,7 @@ export type Config = {
 export const DEFAULT_CONFIG: Omit<Config, "model" | SettableConfigKey> = {
   agent_name: "",
   system_prompt: "",
+  time_zone: "",
   private_notes: "",
   public_notes: "",
   openrouter_api_key: "",
@@ -369,6 +377,50 @@ export type BusinessRequest = {
   created_at: number;
 };
 
+/** Added by the user (a number they already own), or bought from the deployment. */
+export type PhoneNumberKind = "own" | "bought";
+
+/** One number in an account's Business Phone Numbers wallet, as stored. */
+export type PhoneNumberRow = {
+  id: string;
+  email: string;
+  /** Digits only, country code first, no "+": the form Meta's Cloud API names numbers in. */
+  number: string;
+  kind: PhoneNumberKind;
+  created_at: number;
+  /** A bought number's handle at Twilio, to release it; blank for the user's own. */
+  twilio_sid: string;
+  /** When a bought number's paid time runs out; 0 for the user's own. */
+  expires_at: number;
+  /** When the renewal reminder went out for the current term; 0 before. */
+  reminded_at: number;
+  /** The agent this number answers for; blank while it answers for none. */
+  agent_id: string;
+} & WhatsappSetup;
+
+/**
+ * How far a number is in joining WhatsApp for Business: "" not started; "account" its
+ * business's Twilio subaccount exists; "ready" a bought number has moved into it and
+ * texts reach the Worker, so Meta's signup can run; "sender" registered at Twilio.
+ */
+export type WhatsappStage = "" | "account" | "ready" | "sender";
+
+/** A number's WhatsApp for Business setup, stored on its row. */
+export type WhatsappSetup = {
+  wa_stage: WhatsappStage;
+  /** The business's Twilio subaccount, and its auth token (never sent to a browser). */
+  wa_account_sid: string;
+  wa_account_token: string;
+  /** The business's WhatsApp Business account, from Meta's signup. */
+  waba_id: string;
+  /** The number's WhatsApp sender at Twilio, and its last known status. */
+  wa_sender_sid: string;
+  wa_sender_status: string;
+  /** The last code texted to a bought number (Meta's verification code), and when. */
+  wa_code: string;
+  wa_code_at: number;
+};
+
 /** Pasted by the user, or provisioned by the deployment after a payment. */
 export type WalletKeyKind = "own" | "provisioned";
 
@@ -411,4 +463,14 @@ export type WalletPurchase = {
   expires_at: number;
   /** When delivery was last taken up; 0 when no one holds it. */
   claimed_at: number;
+  /**
+   * What was paid for: an OpenRouter key (the default), a new Business Phone Number, or
+   * more time on one. For a renewal, `key_id` names the number from the start; for a new
+   * number, it names the number once delivered.
+   */
+  item?: PurchaseItem;
+  /** For a message pack: how many messages it adds to the buyer's balance. */
+  messages?: number;
 };
+
+export type PurchaseItem = "key" | "number" | "renew" | "messages";

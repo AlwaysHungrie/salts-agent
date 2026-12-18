@@ -31,7 +31,7 @@
  * - `!!schedule` — the model schedules a task a second out, then confirms it. The task
  *   itself comes back through here as an ordinary message, prefixed `[scheduled task]`.
  * - `!!voice` — the model sends a voice note, then confirms it. The speaking call is
- *   answered here too, with a token Ogg Opus file.
+ *   answered here too, with a quarter-second of raw PCM.
  * - `!!draw` — the model draws an image, then confirms it. The drawing call is
  *   answered here too, with a one-pixel PNG.
  * - `!!edit <id>` — the model edits the chat's image with that id, then confirms it.
@@ -49,6 +49,7 @@
  */
 
 import { TEST_CLERK_JWKS } from "./clerk-key";
+import shipped from "../../admin-cli/defaults.json";
 
 /* ---------------------------------------------------------------- telegram -- */
 
@@ -425,12 +426,10 @@ export const SCHEDULED_PROMPT = "the standup digest";
 export const SPOKEN_TEXT = "Here is the answer, out loud.";
 
 /**
- * How many samples a mocked voice note is spoken in: a quarter-second at 24 kHz, which
- * is what the real model returns the rate of. Two chunks rather than one, because the
- * samples arrive split across deltas and the agent has to join them.
+ * How many samples a mocked voice note is spoken in: a quarter-second at 24 kHz, the rate
+ * the real model answers at.
  */
 const SPOKEN_SAMPLES = 6000;
-const SPOKEN_CHUNKS = 2;
 
 /**
  * The samples the speaking model returns: a quiet tone, because an Opus encoder has to
@@ -453,7 +452,6 @@ type ChatBody = {
   model?: string;
   stream?: boolean;
   modalities?: string[];
-  audio?: { voice?: string; format?: string };
   messages?: { role: string; content?: unknown }[];
   tool_choice?: unknown;
   tools?: unknown[];
@@ -483,7 +481,7 @@ const json = (value: unknown, status = 200) =>
 /** The last thing the user actually typed, which is where the triggers live. */
 function lastUserMessage(body: ChatBody): string {
   // The time a message was sent leads it (see `sentAt`); it is not something typed.
-  return lastUserContent(body).replace(/^\[Sent [^\]]* UTC\]\n/, "");
+  return lastUserContent(body).replace(/^\[Sent [^\]]*\]\n/, "");
 }
 
 function lastUserContent(body: ChatBody): string {
@@ -549,57 +547,77 @@ function drawn() {
   });
 }
 
+/** What a text-to-speech call sends to `/audio/speech`. */
+type SpeechBody = { model?: string; input?: string; voice?: string; response_format?: string };
+
+/** Every speech request the Worker has made, oldest first; read at `GET /__speech`. */
+const speechRequests: SpeechBody[] = [];
+
 /**
- * How a voice model answers: a stream of sample chunks.
- *
- * The two refusals above it are the real ones, quoted from OpenRouter, and they are
- * mocked because the agent was once written against neither. Audio output is served
- * only on a stream, and a stream carries no container — `pcm16` is the only format its
- * providers accept, so anything that plays as a voice note is packed by the Worker.
+ * How a text-to-speech model answers: raw PCM, its rate in the content type, as Gemini's
+ * do on OpenRouter. The two refusals are the real ones, quoted from OpenRouter: Gemini
+ * offers no container but `pcm` and `wav`, and some providers need a named voice.
  */
-function spoken(body: ChatBody) {
-  if (!body.stream) {
-    return json({ error: { message: "Audio output requires stream: true", code: 400 } }, 400);
-  }
-  if (body.audio?.format !== "pcm16") {
+async function spoken(request: Request): Promise<Response> {
+  const body = (await request.json().catch(() => ({}))) as SpeechBody;
+  speechRequests.push(body);
+  if (body.response_format !== "pcm" && body.response_format !== "wav") {
     return json(
       {
         error: {
-          message: `Provider returned error`,
+          message: `response_format "${body.response_format}" is not supported by this provider. Supported: pcm, wav.`,
           code: 400,
-          metadata: {
-            raw: `Unsupported value: 'audio.format' does not support '${body.audio?.format}' when stream=true. Supported values are: 'pcm16'.`,
-          },
         },
       },
       400
     );
   }
-  const per = SPOKEN_SAMPLES / SPOKEN_CHUNKS;
-  const chunks = Array.from({ length: SPOKEN_CHUNKS }, (_, i) => ({
-    id: "chatcmpl-mock",
-    object: "chat.completion.chunk",
-    created: 1,
-    model: "mock/voice",
-    choices: [
-      {
-        index: 0,
-        delta: { role: "assistant", audio: { data: spokenPcm(i * per, per) } },
-        finish_reason: null,
-      },
-    ],
-  }));
-  return stream([
-    ...chunks,
-    {
-      id: "chatcmpl-mock",
-      object: "chat.completion.chunk",
-      created: 1,
-      model: "mock/voice",
-      choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
-      usage: usage(),
-    },
-  ]);
+  if (!body.voice) {
+    return json(
+      { error: { message: "An explicit voice is required for this TTS provider.", code: 400 } },
+      400
+    );
+  }
+  const pcm = Uint8Array.from(atob(spokenPcm(0, SPOKEN_SAMPLES)), (c) => c.charCodeAt(0));
+  return new Response(pcm, {
+    headers: { "content-type": "audio/pcm;rate=24000;channels=1" },
+  });
+}
+
+/**
+ * Model ids OpenRouter's Zero Data Retention list carries here: every id the shipped
+ * settings name, and the ones tests make up. Anything else — `vendor/no-zdr` is the one
+ * tests use — has no such endpoint and is refused when saved.
+ */
+export const ZDR_TEST_MODELS = [
+  ...shipped.models.map((m) => m.id),
+  shipped.default_model,
+  shipped.embedding_model,
+  ...Object.values(shipped.field_options).flatMap((menu) => menu.map((o) => o.id)),
+  "vendor/default",
+  "vendor/model",
+  "vendor/x",
+  "vendor/first",
+  "vendor/second",
+  "owner/model",
+  "mock/model",
+  "a/b",
+  "openai/gpt-5-mini",
+  "z-ai/glm-5.3",
+  "anthropic/claude-haiku-4.5",
+  "anthropic/claude-sonnet-4.5",
+];
+
+/** OpenRouter's `GET /api/v1/endpoints/zdr`: one endpoint per model, in its real shape. */
+function zdrEndpoints(): Response {
+  return json({
+    data: ZDR_TEST_MODELS.map((id) => ({
+      name: `Mock | ${id}`,
+      model_id: id,
+      provider_name: "Mock",
+      tag: "mock",
+    })),
+  });
 }
 
 /**
@@ -1011,6 +1029,105 @@ async function razorpayMock(request: Request, url: URL): Promise<Response> {
   return json(payment);
 }
 
+/** The Twilio API key secret the stand-in accepts; any other is refused. */
+export const TWILIO_SECRET = "twilio-secret-ok";
+
+/** Numbers the Twilio stand-in holds, by SID; a released one is removed. */
+const twilioNumbers = new Map<string, { number: string; account: string; sms_url: string }>();
+const twilioReleased: string[] = [];
+/** Subaccounts the stand-in opened, by SID, with their auth tokens. */
+const twilioSubaccounts = new Map<string, string>();
+/** WhatsApp senders, by SID. */
+const twilioSenders = new Map<string, { account: string; body: unknown; status: string }>();
+
+/**
+ * A stand-in for Twilio's REST API: buying, moving and releasing numbers, subaccounts,
+ * and WhatsApp senders. Tests read its state at `https://api.twilio.com/__released`,
+ * `/__numbers/{sid}` and `/__senders/{sid}`, and set a sender's status with a POST to
+ * `/__senders/{sid}` (`{ status }`).
+ */
+async function twilioMock(request: Request, url: URL): Promise<Response> {
+  const json = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+  if (url.pathname === "/__released") return json(twilioReleased);
+  const peek = url.pathname.match(/^\/__(numbers|senders)\/([^/]+)$/);
+  if (peek) {
+    const map = peek[1] === "numbers" ? twilioNumbers : twilioSenders;
+    if (peek[1] === "senders" && request.method === "POST") {
+      const s = twilioSenders.get(peek[2]);
+      if (s) s.status = ((await request.json()) as { status: string }).status;
+    }
+    return json(map.get(peek[2]) ?? null);
+  }
+  const [user, secret] = atob(
+    (request.headers.get("authorization") ?? "").replace(/^Basic\s+/i, "")
+  ).split(":");
+  // The deployment's own credentials, or one subaccount's SID and auth token.
+  const sub = twilioSubaccounts.get(user);
+  const caller =
+    sub !== undefined ? (secret === sub ? user : "") : secret === TWILIO_SECRET ? "parent" : "";
+  if (!caller) return json({ message: "Authenticate" }, 401);
+
+  if (url.hostname === "messaging.twilio.com") {
+    if (caller === "parent") return json({ message: "Use the subaccount" }, 403);
+    if (url.pathname === "/v2/Channels/Senders" && request.method === "POST") {
+      const body = (await request.json()) as { sender_id?: string };
+      const sid = `XE${crypto.randomUUID().replace(/-/g, "")}`;
+      twilioSenders.set(sid, { account: caller, body, status: "CREATING" });
+      return json({ sid, status: "CREATING", sender_id: body.sender_id }, 201);
+    }
+    const one = url.pathname.match(/^\/v2\/Channels\/Senders\/([^/]+)$/);
+    const s = one && twilioSenders.get(one[1]);
+    if (s && s.account === caller) return json({ sid: one![1], status: s.status });
+    return json({ message: "not found" }, 404);
+  }
+
+  if (url.pathname === "/2010-04-01/Accounts.json" && request.method === "POST") {
+    if (caller !== "parent") return json({ message: "Forbidden" }, 403);
+    const sid = `AC${crypto.randomUUID().replace(/-/g, "")}`;
+    const token = crypto.randomUUID().replace(/-/g, "");
+    twilioSubaccounts.set(sid, token);
+    return json({ sid, auth_token: token }, 201);
+  }
+  const account = url.pathname.match(/^\/2010-04-01\/Accounts\/([^/.]+)/)?.[1] ?? "";
+  // A subaccount acts only on itself; the stand-in's parent account is any other SID.
+  const acting = twilioSubaccounts.has(account) ? account : "parent";
+  if (caller !== "parent" && caller !== acting) return json({ message: "Forbidden" }, 403);
+  const path = url.pathname.replace(/^\/2010-04-01\/Accounts\/[^/.]+/, "");
+  if (path === ".json") return json({ status: "active" });
+  if (path === "/AvailablePhoneNumbers/US/Local.json") {
+    const digits = String(Math.floor(Math.random() * 1e9)).padStart(9, "0");
+    return json({
+      available_phone_numbers: [{ phone_number: `+1${digits.slice(0, 3)}5${digits.slice(3)}` }],
+    });
+  }
+  if (path === "/IncomingPhoneNumbers.json" && request.method === "POST") {
+    const number = new URLSearchParams(await request.text()).get("PhoneNumber") ?? "";
+    const sid = `PN${crypto.randomUUID().replace(/-/g, "")}`;
+    twilioNumbers.set(sid, { number, account: acting, sms_url: "" });
+    return json({ sid, phone_number: number }, 201);
+  }
+  const owned = path.match(/^\/IncomingPhoneNumbers\/([^/]+)\.json$/);
+  const held = owned && twilioNumbers.get(owned[1]);
+  if (!owned || !held || held.account !== acting) return json({ message: "not found" }, 404);
+  if (request.method === "DELETE") {
+    twilioNumbers.delete(owned[1]);
+    twilioReleased.push(owned[1]);
+    return new Response(null, { status: 204 });
+  }
+  if (request.method === "POST") {
+    const form = new URLSearchParams(await request.text());
+    const to = form.get("AccountSid");
+    if (to) {
+      if (!twilioSubaccounts.has(to)) return json({ message: "No such account" }, 400);
+      held.account = to;
+    }
+    if (form.has("SmsUrl")) held.sms_url = form.get("SmsUrl") ?? "";
+    return json({ sid: owned[1], phone_number: held.number, account_sid: held.account });
+  }
+  return json({ message: "not found" }, 404);
+}
+
 export async function openrouterMock(request: Request): Promise<Response> {
   const url = new URL(request.url);
   if (url.hostname === "rpc.test") return rpcMock(request, url);
@@ -1032,6 +1149,9 @@ export async function openrouterMock(request: Request): Promise<Response> {
     }
   }
   if (url.hostname === "api.razorpay.com") return razorpayMock(request, url);
+  if (url.hostname === "api.twilio.com" || url.hostname === "messaging.twilio.com") {
+    return twilioMock(request, url);
+  }
   // Frankfurter's daily rupee rate.
   if (url.hostname === "api.frankfurter.dev") {
     return new Response(JSON.stringify({ base: "USD", rates: { INR: INR_PER_USD } }), {
@@ -1066,6 +1186,9 @@ export async function openrouterMock(request: Request): Promise<Response> {
   }
 
   if (url.pathname === "/api/v1/embeddings") return embedded(request);
+  if (url.pathname === "/api/v1/endpoints/zdr") return zdrEndpoints();
+  if (url.pathname === "/api/v1/audio/speech") return spoken(request);
+  if (url.pathname === "/__speech") return json(speechRequests);
   if (url.pathname !== "/api/v1/chat/completions") {
     return json({ error: `unmocked OpenRouter path ${url.pathname}` }, 404);
   }
@@ -1085,9 +1208,6 @@ export async function openrouterMock(request: Request): Promise<Response> {
     return json({ error: { message: "No auth credentials found" } }, 401);
   }
 
-  // The speaking call. Answered before the title call below, which would otherwise
-  // hand a voice note the words "Mock Title".
-  if (body.modalities?.includes("audio")) return spoken(body);
   if (body.modalities?.includes("image")) return drawn();
 
   // Choosing which of a server's tools to keep. Not streamed either, so it has to be

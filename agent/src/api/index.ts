@@ -2,9 +2,11 @@ import { agentRoutes } from "../routes/agent";
 import { settingsRoutes } from "../routes/agent-settings";
 import { apiKeyRoutes } from "../routes/api-keys";
 import { chainWalletRoutes } from "../routes/chain-wallet";
+import { googleCalendarRoutes } from "../routes/google-calendar";
 import { mcpRoutes } from "../routes/mcp";
 import { sessionAgentRoutes } from "../routes/session-agent";
 import { sessionRoutes } from "../routes/sessions";
+import { whatsappBusinessRoutes } from "../routes/whatsapp-business";
 import { createApiApp, serveDocs } from "./app";
 
 /**
@@ -14,7 +16,9 @@ import { createApiApp, serveDocs } from "./app";
 export const api = createApiApp();
 agentRoutes(api);
 settingsRoutes(api);
+whatsappBusinessRoutes(api);
 chainWalletRoutes(api);
+googleCalendarRoutes(api);
 mcpRoutes(api);
 apiKeyRoutes(api);
 sessionRoutes(api);

@@ -78,6 +78,9 @@ export function Chat({
       messages: toUIMessages(initialMessages),
       transport: new DefaultChatTransport({
         api: `/api/sessions/${encodeURIComponent(sessionId)}/chat`,
+        // The agent stamps messages with the user's local date; one with no time zone
+        // set takes this browser's.
+        headers: { "x-time-zone": browserTimeZone() },
         // Reconnecting is a GET to the same route, not to `<api>/<id>/stream`.
         prepareReconnectToStreamRequest: ({ api }) => ({
           api: `${api}?has=${encodeURIComponent(lastReply)}`,
@@ -230,4 +233,13 @@ export function Chat({
       )}
     </div>
   );
+}
+
+/** This browser's IANA time zone, or "" when it cannot tell. */
+function browserTimeZone(): string {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone ?? "";
+  } catch {
+    return "";
+  }
 }

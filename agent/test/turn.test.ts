@@ -1,4 +1,4 @@
-import { SELF, env } from "cloudflare:test";
+import { SELF, env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import {
   COST_PER_TURN,
@@ -24,6 +24,8 @@ import {
   stripToolMarkup,
   toolMarkupFilter,
 } from "../src/session/format";
+import { codeHash } from "../src/session/orders";
+import type { SessionHost } from "../src/session/types";
 import { signedIn } from "./clerk";
 import { SHIPPED } from "./shipped";
 
@@ -1398,11 +1400,75 @@ describe("what the agent is told it can reach", () => {
     ).json()) as { stream?: boolean; messages?: { role: string; content?: unknown }[] }[];
     const user = all.find((b) => b.stream)?.messages?.find((m) => m.role === "user");
     expect(String(user?.content)).toMatch(
-      new RegExp(`^\\[Sent \\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2} UTC\\]\\nhello ${token}$`)
+      new RegExp(`^\\[Sent \\w{3} \\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2} UTC\\]\\nhello ${token}$`)
     );
     const prompt = await systemPromptFor(token);
     expect(prompt).toContain("Each user message starts with when it was sent");
     expect(prompt).not.toContain("Durable Object");
+  });
+
+  it("stamps messages in the agent's time zone once one is set", async () => {
+    const { sessionId, email, agentId } = await chatFixture();
+    const patch = (time_zone: string) =>
+      SELF.fetch(
+        `${BASE}/api/agents/${agentId}/config`,
+        as(email, { method: "PATCH", body: JSON.stringify({ time_zone }) })
+      );
+    expect((await patch("Mars/Olympus")).status).toBe(400);
+    expect((await patch("Asia/Kolkata")).ok).toBe(true);
+
+    const token = crypto.randomUUID().slice(0, 8);
+    const before = Date.now();
+    await say(sessionId, email, `hello ${token}`);
+    const all = (await (
+      await fetch(`https://openrouter.ai/__requests?contains=${token}`)
+    ).json()) as { stream?: boolean; messages?: { role: string; content?: unknown }[] }[];
+    const user = String(
+      all.find((b) => b.stream)?.messages?.find((m) => m.role === "user")?.content
+    );
+    // India is UTC+05:30 all year, so the local date is the UTC moment plus 5½ hours.
+    const local = new Date(before + 5.5 * 3600_000).toISOString().slice(0, 10);
+    expect(user).toMatch(
+      new RegExp(
+        `^\\[Sent \\w{3} ${local} \\d{2}:\\d{2} Asia/Kolkata, UTC\\+05:30\\]\\nhello ${token}$`
+      )
+    );
+  });
+
+  it("adopts the time zone a chat sends while the agent has none, and keeps its own after", async () => {
+    const { sessionId, email, agentId } = await chatFixture();
+    const sayFrom = (zone: string, message: string) =>
+      SELF.fetch(
+        `${BASE}/agents/session-agent/${sessionId}/chat`,
+        as(email, {
+          method: "POST",
+          headers: { "x-time-zone": zone },
+          body: JSON.stringify({ message }),
+        })
+      );
+    const zone = async () =>
+      (
+        (await (await SELF.fetch(`${BASE}/api/agents/${agentId}/config`, as(email))).json()) as {
+          config: { time_zone: string };
+        }
+      ).config.time_zone;
+
+    await sayFrom("Mars/Olympus", "hello");
+    expect(await zone()).toBe("");
+
+    const token = crypto.randomUUID().slice(0, 8);
+    await sayFrom("Asia/Kolkata", `hello ${token}`);
+    expect(await zone()).toBe("Asia/Kolkata");
+    // The very message that brought the zone is stamped in it.
+    const all = (await (
+      await fetch(`https://openrouter.ai/__requests?contains=${token}`)
+    ).json()) as { stream?: boolean; messages?: { role: string; content?: unknown }[] }[];
+    expect(
+      String(all.find((b) => b.stream)?.messages?.find((m) => m.role === "user")?.content)
+    ).toContain("Asia/Kolkata, UTC+05:30]");
+
+    await sayFrom("America/New_York", "hello again");
+    expect(await zone()).toBe("Asia/Kolkata");
   });
 
   it("names a configured channel as reach, not as a capability", async () => {
@@ -1460,6 +1526,46 @@ describe("what the agent is told it can reach", () => {
     expect(prompt).toContain("- Groceries (0 entries): Food to buy");
     expect(prompt).toContain("You keep lists for the user");
     expect(await lists()).toMatchObject({ enabled: true, lists: [{ name: "Groceries" }] });
+  });
+
+  it("lets the user edit a sheet's rows, only while User lists is on", async () => {
+    const { sessionId, email, agentId } = await chatFixture();
+    const lists = env.UserLists.get(env.UserLists.idFromName(email));
+    await lists.create(
+      "Sales",
+      "",
+      { lists: 5, items: 5, chars: 100 },
+      "sheet",
+      [
+        { name: "qty", type: "number" },
+        { name: "price", type: "number" },
+        { name: "total", type: "number", formula: "qty * price" },
+      ],
+      { columns: 10, rows: 10, summaries: 3, formula_chars: 100, cell_chars: 50, page_rows: 10 }
+    );
+    const id = (await lists.index())[0].id;
+    const edit = (body: unknown) =>
+      SELF.fetch(
+        `${BASE}/agents/session-agent/${sessionId}/lists/${id}/rows`,
+        as(email, { method: "POST", body: JSON.stringify(body) })
+      );
+
+    expect((await edit({ add: [{ qty: 2, price: 5 }] })).status).toBe(404);
+
+    await SELF.fetch(
+      `${BASE}/api/agents/${agentId}/config`,
+      as(email, { method: "PATCH", body: JSON.stringify({ cap_user_lists: 1 }) })
+    );
+    const ok = await edit({ add: [{ qty: 2, price: 5 }] });
+    expect(ok.status).toBe(200);
+    const { list } = (await ok.json()) as {
+      list: { sheet: { rows: { values: Record<string, unknown> }[] } };
+    };
+    expect(list.sheet.rows[0].values).toEqual({ qty: 2, price: 5, total: 10 });
+
+    const bad = await edit({ add: [{ qty: "lots" }] });
+    expect(bad.status).toBe(400);
+    expect(((await bad.json()) as { error: string }).error).toContain("qty must be a plain number");
   });
 
   it("says nothing about reach when no channel is configured", async () => {
@@ -1523,5 +1629,37 @@ describe("the run_command tool", () => {
     // The reply that announced it, then what the command did once the turn was over.
     expect(said).toMatch(/^Command said: Queued[\s\S]*\n\n(Compacted|Nothing to compact)/);
     expect(said).not.toContain("A reply is still being written");
+  });
+});
+
+describe("an emailed order code", () => {
+  /** Holds an order in the chat's session object, as `holdOrder` would, under `code`. */
+  async function holdOrderUnder(sessionId: string, code: string) {
+    const stub = env.SessionAgent.get(env.SessionAgent.idFromName(sessionId));
+    await runInDurableObject(stub, async (instance) => {
+      const host = (instance as unknown as { host: SessionHost }).host;
+      host.ensureSchema();
+      host.exec(
+        `INSERT OR REPLACE INTO order_codes
+           (id, key, server_id, tool, args, code_hash, expires_at, attempts, ts)
+         VALUES (1, 'k', 'gone', 'checkout', '{}', ?, ?, 0, 0)`,
+        await codeHash(code, "k"),
+        Date.now() + 60_000
+      );
+    });
+  }
+
+  it("is answered by Salts before any turn: the model never sees it", async () => {
+    const { sessionId, email } = await chatFixture();
+    await holdOrderUnder(sessionId, "424242");
+
+    const wrong = (await (await say(sessionId, email, "111111")).json()) as { reply: string };
+    expect(wrong.reply).toContain("not right");
+    // The right code, for an app that is not connected: still Salts answering, no turn.
+    const right = (await (await say(sessionId, email, "424242")).json()) as { reply: string };
+    expect(right.reply).toContain("no longer connected");
+
+    const body = (await (await transcript(sessionId, email)).json()) as { messages: unknown[] };
+    expect(body.messages).toEqual([]);
   });
 });

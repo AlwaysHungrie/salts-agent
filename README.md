@@ -108,4 +108,4 @@ behaviour lands with tests.
 
 ## License
 
-[Apache 2.0](LICENSE).
+[GNU AGPL v3.0](LICENSE).

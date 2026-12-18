@@ -2,7 +2,7 @@
 title: What your agent can do
 section: Using your agent
 order: 1
-summary: Every capability on the Capabilities page, such as web search, YouTube summaries, files, images, voice notes, reminders, memory, lists and a wallet, what each one does and how to use it.
+summary: Every capability on the Capabilities page, such as web search, YouTube summaries, files, images, voice notes, reminders, memory, lists, Google Calendar and a wallet, what each one does and how to use it.
 featured: true
 ---
 
@@ -84,9 +84,27 @@ Anyone who can talk to your agent can ask it what it remembers. If your agent is
 
 Lets your agent keep lists for you, such as groceries, books to read, places to visit or people to call. Ask in your own words, for example "Add eggs and bread to my shopping list", "What's left on my to-do list?" or "Start a list of gift ideas for Mum". Your agent also adds to a list on its own when it fits, so "We're out of milk" puts milk on your shopping list.
 
-Your lists belong to your account, not to one agent. Every agent you own, in every conversation, sees and changes the same lists. To look at them, open **Files** at the top of any conversation: your lists are at the top, under **Lists**. You can download a list from there.
+A list can also be a **sheet**: a small spreadsheet for anything with amounts to add up or compare, such as sales, expenses or stock. Say what you want to track, for example "Help me track my diary sales and profit". Your agent suggests the columns first and creates the sheet once you agree. After that, tell it each sale as it happens, by message or voice note: "Sold 3 diaries at ₹150 each, courier ₹60" becomes one row. Your agent works out values like profit from a formula rather than doing the maths itself, so when you ask "What was my profit this week?" or "Which product loses money?", the answer is an exact figure.
+
+Your lists belong to your account, not to one agent. Every agent you own, in every conversation, sees and changes the same lists. To look at them, open **Files** at the top of any conversation: your lists are at the top, under **Lists**. You can download a list from there. A sheet downloads as an Excel workbook that keeps its formulas and summaries, so it keeps working once you open it in Excel. You can also download it as a CSV file of plain values for Google Sheets or other apps.
+
+A sheet opens as a spreadsheet you can work in yourself, alongside your agent. Click a cell and type to change it, or double-click to edit what is there. The arrow keys, Tab and Enter move around as they do in Excel, and you can copy and paste blocks of cells to and from Excel or Google Sheets. To add a row, type into the empty rows at the bottom; it is saved once its required columns (marked \*) are filled in. Each column's arrow sorts and filters it, select cells to see their sum, average and count at the bottom, and press Ctrl+Z (⌘Z on a Mac) to undo. Columns worked out by a formula are shaded and marked ƒ: they fill in by themselves, so they cannot be typed over. Every change is saved straight away, and your agent sees it in its next reply.
+
+You can also change the sheet's layout yourself. Each column's arrow lets you rename the column, insert a column beside it, change its type, delete it, and show numbers as currency, percentages or a fixed number of decimals. To add a column at the end, use **+** after the last column. Ctrl+Z (⌘Z on a Mac) takes back any of these changes, even deleting a column, which comes back with its values. To give a column a formula, type it into any of its cells, starting with `=`, for example `=qty * price - courier`. As in an Excel table, the formula then applies to every row. Formulas use column names instead of cell addresses, and when you rename a column, every formula that uses it follows the new name.
+
+Your totals sit under the grid as **summaries**, such as `total_profit = SUM(profit)`. Click one to see or change its formula in the formula bar, or use **Add** to make a new one. A summary can also hold a fixed value, such as `tax_rate = 0.18`. Any column formula can use it by name, for example `=amount * tax_rate`, so changing the rate once updates every row. Sheets support the formulas most people use in Excel, including `SUMIFS`, `COUNTIFS`, `MAXIFS`, `IF`, `XLOOKUP`, `INDEX` and `MATCH`, text formulas such as `LEFT` and `UPPER`, and date formulas such as `EOMONTH` and `NETWORKDAYS`. Your agent can make all of these changes for you as well. Just ask it, for example "Show price in rupees" or "Add an 18% GST column".
 
 Anyone who can talk to your agent can read and change your lists. If your agent is used by other people, keep this switched off. When it is off, your agent does not see your lists at all, and they stay as they are until you switch it on again.
+
+## Google Calendar
+
+Lets your agent see your Google Calendar and change it for you. Ask in your own words, for example "What's on tomorrow?", "Am I free on Friday afternoon?", "Book lunch with Priya at 1pm on Thursday" or "Move my dentist appointment to next week". It can also cancel events, add guests and set up events that repeat.
+
+After you switch it on, click **Connect** and sign in with your Google account. Google asks you to allow access to your calendars, and then brings you back to the Capabilities page, which shows the account that is connected. Your agent works in your calendar's time zone, so the times it tells you and the times it books match what you see in Google Calendar.
+
+Your agent checks with you before it deletes an event or sends invitations to other people, unless you already asked for exactly that. When it adds or changes an event with guests, it does not email them unless you ask it to.
+
+Anyone who can talk to your agent can read and change your calendar. If your agent is used by other people, keep this switched off. To stop your agent using your calendar, click **Disconnect**. That also removes your agent's access from your Google account.
 
 ## Wallet
 

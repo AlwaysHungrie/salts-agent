@@ -317,4 +317,55 @@ export const SESSION_REGISTRY_MIGRATIONS: readonly Migration[] = [
       addColumnIfMissing(sql, "config", `cap_user_lists INTEGER NOT NULL DEFAULT 0`);
     },
   },
+  {
+    name: "google calendar",
+    up: (sql) => {
+      addColumnIfMissing(sql, "config", `cap_google_calendar INTEGER NOT NULL DEFAULT 0`);
+      // The connection's tokens: their own table, out of reach of a `config` patch.
+      sql.exec(
+        `CREATE TABLE IF NOT EXISTS google_calendar (
+           id INTEGER PRIMARY KEY CHECK (id = 1),
+           email TEXT NOT NULL DEFAULT '',
+           access_token TEXT NOT NULL DEFAULT '',
+           refresh_token TEXT NOT NULL DEFAULT '',
+           expires_at INTEGER NOT NULL DEFAULT 0,
+           scope TEXT NOT NULL DEFAULT '',
+           state TEXT NOT NULL DEFAULT '',
+           verifier TEXT NOT NULL DEFAULT '',
+           return_to TEXT NOT NULL DEFAULT '',
+           last_error TEXT NOT NULL DEFAULT '',
+           connected_at INTEGER NOT NULL DEFAULT 0
+         )`
+      );
+    },
+  },
+  {
+    name: "time zone",
+    up: (sql) => {
+      addColumnIfMissing(sql, "config", `time_zone TEXT NOT NULL DEFAULT ''`);
+    },
+  },
+  {
+    name: "zero data retention models",
+    up: (sql) => {
+      // Every call now asks OpenRouter for Zero Data Retention endpoints only, and these
+      // menu models have none: each moves to the nearest one that does. The voice models
+      // spoke through chat completions, so any of them becomes a text-to-speech model.
+      for (const [column, from, to] of ZDR_REPLACEMENTS) {
+        sql.exec(`UPDATE config SET ${column} = ? WHERE ${column} = ?`, to, from);
+      }
+    },
+  },
+];
+
+/** Retired menu models, each with its Zero Data Retention replacement, by config column. */
+export const ZDR_REPLACEMENTS: readonly (readonly [string, string, string])[] = [
+  ["transcription_model", "google/gemini-2.5-flash-lite", "google/gemini-3.5-flash-lite"],
+  ["transcription_model", "openai/gpt-audio-mini", "google/gemini-3.5-flash-lite"],
+  ["voice_model", "openai/gpt-audio-mini", "google/gemini-3.8-flash-lite-tts"],
+  ["voice_model", "openai/gpt-audio", "google/gemini-3.8-flash-tts"],
+  ["youtube_model", "google/gemini-2.5-flash-lite", "google/gemini-3.5-flash-lite"],
+  ["youtube_model", "google/gemini-2.5-flash", "google/gemini-3.8-flash"],
+  ["image_model", "openai/gpt-5-image-mini", "google/gemini-3.1-flash-image"],
+  ["image_model", "openai/gpt-5-image", "google/gemini-3.1-flash-image"],
 ];

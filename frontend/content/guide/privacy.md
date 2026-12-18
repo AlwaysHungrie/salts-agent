@@ -20,7 +20,7 @@ Before you trust your agent with anything personal, it is worth knowing where yo
 
 Your agent does not write its replies itself. Every time you send it a message, the conversation, your custom instructions and anything your agent has read for you, such as a file or a web page, are sent through OpenRouter to the company that makes the model you picked, such as Anthropic, Google or DeepSeek.
 
-Each of these companies has its own privacy policy. Your agent only sends your messages and files to providers that promise not to train on them, on every channel.
+Each of these companies has its own privacy policy. Your agent only sends your messages and files to providers with zero data retention, on every channel. These providers do not keep a copy of what they are sent once they have answered, and do not train on it. A model that no such provider offers cannot be picked.
 
 If you talk to your agent on Telegram or WhatsApp, your messages also pass through Telegram or Meta, as any other chat on those apps does.
 
@@ -42,6 +42,8 @@ The spreadsheet analyst is different. It keeps its files on your own computer, n
 
 ## Connected apps
 
+If you connect **Google Calendar**, your agent can read your events, including their notes and guests, and add, change or delete events. What it reads is sent to the AI model like the rest of the conversation. Anyone who can talk to the agent can ask it about your calendar. **Disconnect** on the Capabilities page removes the agent's access straight away.
+
 When you connect an app such as Notion or GitHub, your agent uses it with your account. Anyone who can talk to your agent can ask it to read from or change things in that app. Only connect apps to an agent that you alone use, or that you share with people you trust. See [What is an MCP server](/guide/mcp).
 
 ## Deleting things
@@ -50,7 +52,8 @@ When you connect an app such as Notion or GitHub, your agent uses it with your a
 |---|---|---|
 | One conversation | Delete it from the sidebar in your browser, or send `!delete` | Memories |
 | The current conversation, and start a new one | Send `!clear` | Memories |
-| Everything | Delete the agent. See [Delete an agent or start over](/guide/start-over) | Nothing |
+| Everything in one agent | Delete the agent. See [Delete an agent or start over](/guide/start-over) | Nothing |
+| Your whole account | Delete your agents, then click **Deactivate account** in the menu under your picture. See [Deactivate your account](/guide/start-over) | Payment records, which the law requires us to keep |
 
 Deleting cannot be undone.
 

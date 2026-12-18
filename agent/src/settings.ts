@@ -38,10 +38,12 @@ export const SETTABLE_CONFIG_KEYS = [
   "cap_memory",
   "cap_telegram",
   "cap_whatsapp",
+  "cap_whatsapp_business",
   "cap_mcp",
   "cap_wallet",
   "cap_youtube",
   "cap_user_lists",
+  "cap_google_calendar",
 ] as const;
 
 export type SettableConfigKey = (typeof SETTABLE_CONFIG_KEYS)[number];
@@ -56,6 +58,9 @@ export const CHOICE_FIELD_KEYS = [
   "voice_model",
   "youtube_model",
 ] as const;
+
+/** One WhatsApp for Business message pack: `messages` agent replies for `price_usd`. */
+export type MessagePack = { messages: number; price_usd: number };
 
 /** One entry on a fixed-choice menu: an OpenRouter id, and the name it is shown under. */
 export type ChoiceOption = { id: string; label: string };
@@ -73,6 +78,17 @@ export type DeploymentSettings = {
   default_agent_limit: number;
   /** How many keys one account's OpenRouter wallet may hold. */
   max_wallet_keys: number;
+  /** How many numbers one account's Business Phone Numbers wallet may hold. */
+  max_phone_numbers: number;
+  /** What a bought US number costs for one term, in whole US dollars. */
+  phone_number_price_usd: number;
+  /** How long one payment keeps a bought number, in months. */
+  phone_number_term_months: number;
+  /**
+   * The WhatsApp for Business message packs on sale: how many agent replies each adds to
+   * the account's balance, and its price in whole dollars. One to six packs.
+   */
+  message_packs: MessagePack[];
   /** How many networks the Wallet capability may have configured, EVM and Solana together. */
   max_chain_networks: number;
   /** How many tokens one of those networks may track. */
@@ -83,6 +99,20 @@ export type DeploymentSettings = {
   max_list_items: number;
   /** How long one list entry (or a list's description) may be, in characters. */
   max_list_item_chars: number;
+  /** How many columns one sheet (a list of kind "sheet") may hold, computed ones included. */
+  max_sheet_columns: number;
+  /** How many rows one sheet may hold. */
+  max_sheet_rows: number;
+  /** How many named summary formulas one sheet may hold. */
+  max_sheet_summaries: number;
+  /** How long one sheet formula (computed column or summary) may be, in characters. */
+  max_formula_chars: number;
+  /** How long one text cell of a sheet may be, in characters. */
+  max_sheet_cell_chars: number;
+  /** How many rows read_sheet returns per page. */
+  sheet_read_page_rows: number;
+  /** The most characters the per-turn index of the user's lists may take in the prompt. */
+  lists_context_chars: number;
   /**
    * The service fee on a credit purchase, in basis points of the credit (600 = 6%). It
    * covers OpenRouter's own charge when the Worker tops up a key, and moving the funds.
@@ -149,6 +179,11 @@ export type DeploymentSettings = {
   default_model: string;
   /** The OpenRouter embedding model `search_files` ranks passages with, billed to each agent's key. */
   embedding_model: string;
+  /**
+   * 1 sends a Swiggy order for real once its emailed code is entered; 0 only pretends
+   * (the code is checked, nothing is ordered), for testing and demos.
+   */
+  swiggy_live_orders: number;
   /** What every agent is told before its own `system_prompt`. Blank says nothing. */
   system_prompt: string;
   /** Starting values for the tuning and capability columns — every one of them. */
@@ -194,11 +229,37 @@ export const SETTINGS_FIELDS: readonly SettingsField[] = [
   INT("max_members", 1, 100_000, "addresses one agent's access list may hold"),
   INT("default_agent_limit", 1, 100_000, "agents an ordinary account may administer"),
   INT("max_wallet_keys", 1, 1000, "keys one account's OpenRouter wallet may hold"),
+  INT("max_phone_numbers", 1, 1000, "numbers one account's Business Phone Numbers wallet may hold"),
+  INT(
+    "phone_number_price_usd",
+    1,
+    1000,
+    "price of a bought US number for one term, in whole dollars"
+  ),
+  INT("phone_number_term_months", 1, 60, "months one payment keeps a bought number"),
+  {
+    key: "message_packs",
+    kind: "json",
+    doc: "WhatsApp for Business message packs on sale: [{messages, price_usd}], one to six",
+    group: "default",
+  },
   INT("max_chain_networks", 1, 1000, "networks one agent's Wallet capability may configure"),
   INT("max_chain_tokens", 1, 1000, "tokens one configured network may track"),
   INT("max_user_lists", 1, 10_000, "lists one account may hold, across its agents"),
   INT("max_list_items", 1, 100_000, "entries one list may hold"),
   INT("max_list_item_chars", 1, 100_000, "characters one list entry may take"),
+  INT("max_sheet_columns", 1, 200, "columns one sheet may hold, computed ones included"),
+  INT("max_sheet_rows", 1, 50_000, "rows one sheet may hold"),
+  INT("max_sheet_summaries", 0, 200, "named summary formulas one sheet may hold"),
+  INT("max_formula_chars", 10, 5000, "characters one sheet formula may take"),
+  INT("max_sheet_cell_chars", 1, 100_000, "characters one text cell of a sheet may take"),
+  INT("sheet_read_page_rows", 1, 1000, "rows read_sheet returns per page"),
+  INT(
+    "lists_context_chars",
+    200,
+    100_000,
+    "characters the per-turn index of the user's lists may take"
+  ),
   INT("wallet_fee_bps", 0, 5000, "service fee on a credit purchase, in basis points (600 = 6%)"),
   INT("max_wallet_purchase_usd", 1, 10_000, "most credit one wallet purchase may buy, in dollars"),
   INT(
@@ -278,6 +339,14 @@ export const SETTINGS_FIELDS: readonly SettingsField[] = [
     key: "default_model",
     kind: "string",
     doc: "model a new agent is seeded with",
+    group: "default",
+  },
+  {
+    key: "swiggy_live_orders",
+    kind: "int",
+    min: 0,
+    max: 1,
+    doc: "1 places Swiggy orders for real once their emailed code is entered; 0 simulates them",
     group: "default",
   },
   {
@@ -538,6 +607,20 @@ export function validateSettingsPatch(input: unknown, current: StoredSettings): 
         next[key as "card_presets_inr" | "card_presets_usd"] = value.map((n, i) =>
           requireInt(`${key}[${i}]`, n, 1, most)
         );
+        break;
+      }
+      case "message_packs": {
+        if (!Array.isArray(value) || !value.length || value.length > 6) {
+          throw new SettingsError(`${key} must be a list of one to six packs`);
+        }
+        next.message_packs = value.map((pack, i) => {
+          if (!isObject(pack))
+            throw new SettingsError(`${key}[${i}] must be {messages, price_usd}`);
+          return {
+            messages: requireInt(`${key}[${i}].messages`, pack.messages, 1, 10_000_000),
+            price_usd: requireInt(`${key}[${i}].price_usd`, pack.price_usd, 1, 10_000),
+          };
+        });
         break;
       }
       case "system_prompt": {

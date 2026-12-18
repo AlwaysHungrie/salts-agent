@@ -21,6 +21,13 @@ import { useIdentity } from "@/lib/identity";
 import { ApiKeys } from "@/components/ApiKeys";
 import { WalletKeyPicker } from "@/components/wallet/WalletKeyPicker";
 import { MetaSettingsDialog } from "@/components/MetaSettings";
+import { PhoneNumbersPanel } from "@/components/phone-numbers/PhoneNumbersPanel";
+import {
+  type BusinessNumber,
+  BusinessNumberPicker,
+} from "@/components/phone-numbers/BusinessNumberPicker";
+import { WhatsAppConnect } from "@/components/phone-numbers/WhatsAppConnect";
+import { MessageBalance } from "@/components/phone-numbers/MessageBalance";
 import { cached, keys, remember, revise } from "@/lib/cache";
 import { guideHref } from "@/lib/guide-link";
 
@@ -38,6 +45,20 @@ const REASONING: { id: ReasoningEffort; label: string; hint: string }[] = [
  * exact figure; the dollars underneath are the exact figure. Rounded down, so a
  * nearly-spent agent never reads as having 1% left when it has 0.4%.
  */
+/** Every IANA time zone the browser knows, for the Time zone picker. */
+const TIME_ZONES: string[] =
+  typeof Intl.supportedValuesOf === "function"
+    ? Intl.supportedValuesOf("timeZone")
+    : [];
+
+function browserTimeZone(): string {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone ?? "";
+  } catch {
+    return "";
+  }
+}
+
 function remainingPercent(usd: number, limit: number): number {
   if (limit <= 0) return 100;
   const left = Math.max(0, limit - usd);
@@ -180,6 +201,8 @@ type ConfigPayload = {
   locked?: string[];
   /** The admin's default OpenRouter key, which may be picked again; blank when none. */
   default_key_id?: string;
+  /** The WhatsApp for Business number the agent answers on; null when none. */
+  business_number?: BusinessNumber;
   spend?: SpendState;
   member_limit?: number;
   error?: string;
@@ -224,6 +247,11 @@ export default function Settings({
    * refused says so before it is saved rather than after.
    */
   const [memberLimit, setMemberLimit] = useState(held?.member_limit ?? 0);
+  /** Whether the Business Phone Numbers sidebar is open. */
+  const [numbersOpen, setNumbersOpen] = useState(false);
+  const [businessNumber, setBusinessNumber] = useState<BusinessNumber>(
+    held?.business_number ?? null,
+  );
   /** Connecting the bot is setup rather than a tool, so it is shown here, first. */
   const [telegram, setTelegram] = useState<Capability | null>(
     held?.capabilities.find((c) => c.id === "telegram") ?? null,
@@ -231,6 +259,9 @@ export default function Settings({
   /** Same reasoning as Telegram: connecting a number is setup, not a tool. */
   const [whatsapp, setWhatsapp] = useState<Capability | null>(
     held?.capabilities.find((c) => c.id === "whatsapp") ?? null,
+  );
+  const [whatsappBusiness, setWhatsappBusiness] = useState<Capability | null>(
+    held?.capabilities.find((c) => c.id === "whatsapp_business") ?? null,
   );
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -241,6 +272,8 @@ export default function Settings({
   const sent = useRef(0);
   const [unsaved, setUnsaved] = useState(false);
   const nameBox = useRef<HTMLInputElement>(null);
+  /** Whether this visit already filled in an unset time zone from the browser. */
+  const zoneFilled = useRef(false);
   const [metaOpen, setMetaOpen] = useState(false);
   /** Bumped when the meta dialog closes: what it saved (models, locks) is read back. */
   const [reloads, setReloads] = useState(0);
@@ -272,6 +305,7 @@ export default function Settings({
       );
       setLocked(new Set(payload.locked ?? []));
       setDefaultKeyId(payload.default_key_id ?? "");
+      setBusinessNumber(payload.business_number ?? null);
       setSpend(payload.spend ?? null);
       setMemberLimit(payload.member_limit ?? 0);
       setAgent(payload.agent ?? null);
@@ -291,6 +325,23 @@ export default function Settings({
       setWhatsapp(
         payload.capabilities.find((c) => c.id === "whatsapp") ?? null,
       );
+      setWhatsappBusiness(
+        payload.capabilities.find((c) => c.id === "whatsapp_business") ?? null,
+      );
+      // An agent with no time zone yet takes this browser's, once: every message is
+      // stamped with the date, and UTC gives the wrong day to anyone far from it.
+      if (payload.config.time_zone === "" && !zoneFilled.current) {
+        zoneFilled.current = true;
+        const zone = browserTimeZone();
+        if (zone && zone !== "UTC") {
+          setConfig((c) => (c ? { ...c, time_zone: zone } : c));
+          void fetch(`/api/agents/${encodeURIComponent(agentId)}/config`, {
+            method: "PATCH",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ time_zone: zone }),
+          });
+        }
+      }
     })();
     // Only the first render's cache matters here; later ones are this page's own.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -533,6 +584,39 @@ export default function Settings({
               </>
             )}
 
+            {whatsappBusiness && !locked.has("whatsapp_business") && (
+              <CapabilitySection
+                capability={whatsappBusiness}
+                agentId={agentId}
+                config={config}
+                set={set}
+                tint="#128C7E"
+                badge="Paid"
+              >
+                <button
+                  onClick={() => setNumbersOpen(true)}
+                  className="bg-canvas border-hairline hover:bg-canvas-soft mb-4 inline-flex items-center gap-1.5 rounded-full border px-4 py-2 text-xs font-semibold leading-[1.33] transition"
+                >
+                  Manage business phone numbers
+                </button>
+                <div className="mb-3">
+                  <p className="mb-2 text-sm font-semibold leading-[1.43]">
+                    Number
+                  </p>
+                  <BusinessNumberPicker
+                    agentId={agentId}
+                    value={businessNumber}
+                    onChange={setBusinessNumber}
+                  />
+                </div>
+                <WhatsAppConnect agentId={agentId} number={businessNumber} />
+                <MessageBalance />
+                {numbersOpen && (
+                  <PhoneNumbersPanel onClose={() => setNumbersOpen(false)} />
+                )}
+              </CapabilitySection>
+            )}
+
             {telegram && !locked.has("telegram") && (
               <CapabilitySection
                 capability={telegram}
@@ -618,6 +702,24 @@ export default function Settings({
               </Row>
             )}
 
+            <Row
+              title="Time zone"
+              hint="Your agent uses it for today's date and the time, on every channel."
+            >
+              <select
+                value={config.time_zone ?? ""}
+                onChange={(e) => set({ time_zone: e.target.value })}
+                className="bg-field w-full rounded-2xl px-5 py-3 text-sm leading-[1.43] outline-none"
+              >
+                <option value="">UTC</option>
+                {TIME_ZONES.map((z) => (
+                  <option key={z} value={z}>
+                    {z}
+                  </option>
+                ))}
+              </select>
+            </Row>
+
             {!locked.has("reasoning_effort") && (
               <Row
                 title="Extended reasoning"
@@ -698,7 +800,7 @@ export default function Settings({
                 />
                 {!config.openrouter_api_key && (
                   <p className="text-faint mt-2 text-xs leading-[1.33]">
-                    Pick a key from AI credits.
+                    Pick a key from your Tokens Wallet.
                   </p>
                 )}
               </Row>

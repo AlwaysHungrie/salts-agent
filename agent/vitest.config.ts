@@ -35,6 +35,9 @@ export default defineConfig({
   plugins: [
     cloudflareTest({
       wrangler: { configPath: "./wrangler.jsonc" },
+      // `remote` bindings in wrangler.jsonc (the email binding) are for `wrangler dev`;
+      // tests stay local and never send real email.
+      remoteBindings: false,
       miniflare: {
         // The pool ships its own workerd, and it is behind the compatibility date in
         // wrangler.jsonc — workerd refuses to start on a date it does not know. This
@@ -64,6 +67,9 @@ export default defineConfig({
           // A trusted app's OAuth access tokens open session routes (test/oauth-sessions.test.ts).
           OAUTH_RESOURCE: "https://worker.test",
           OAUTH_CLIENTS: "https://trusted.test/client.json",
+          // The Google Calendar capability's OAuth client (test/google-calendar.test.ts).
+          GOOGLE_CLIENT_ID: "google-client.apps.googleusercontent.com",
+          GOOGLE_CLIENT_SECRET: "google-secret",
           // Every network's chain is the stand-in in the mock, which the payment tests
           // load transactions into. The tests set where payments go.
           PAYMENT_RPC: Object.fromEntries(

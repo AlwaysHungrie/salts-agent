@@ -3,9 +3,10 @@ import { modelCatalog } from "../models";
 import { type AgentRow, DEFAULT_META, type FleetRow, type MetaSettings } from "../registry";
 import { deploymentSettings } from "../settings";
 import { redactMeta, validateMeta } from "../validation/meta";
+import { metaModels, requireZdr } from "../zdr";
 import { callerEmail, fleetKeyCaller, newApiKey, newFleetKey } from "../worker/auth";
 import { capabilitiesFor } from "../worker/capability-views";
-import { errorMessage, json, jsonError, readJson } from "../worker/http";
+import { ApiError, errorMessage, json, jsonError, readJson } from "../worker/http";
 import { syncWebhook } from "../worker/integrations";
 import { applyMeta, provisionAgent } from "../worker/provisioning";
 import { AGENT_ID, directory, registry } from "../worker/stores";
@@ -111,6 +112,12 @@ async function patchFleet(call: FleetCall): Promise<Response> {
       : await storedMeta(call);
   } catch (err) {
     return jsonError(errorMessage(err), 400);
+  }
+  try {
+    if (first) await requireZdr(metaModels(meta));
+  } catch (err) {
+    if (err instanceof ApiError) return jsonError(err.message, err.status);
+    throw err;
   }
   // A default may only name a key from the fleet admin's own wallet.
   const walletKeyId = meta.defaults.openrouter_key_id ?? "";

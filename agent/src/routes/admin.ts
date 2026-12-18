@@ -1,10 +1,19 @@
 import type { Env } from "../env";
-import { forgetCachedSettings, missingSettings, SETTINGS_FIELDS } from "../settings";
+import {
+  forgetCachedSettings,
+  missingSettings,
+  SETTINGS_FIELDS,
+  SettingsError,
+  type StoredSettings,
+  validateSettingsPatch,
+} from "../settings";
+import { NotZdrError, refuseNonZdr, settingsModels, ZdrUnavailableError } from "../zdr";
 import { callerEmail, trustedCaller } from "../worker/auth";
 import { json, jsonError, readJson } from "../worker/http";
 import { PAY_NETWORKS, payerAddress } from "../payments";
 import { isProvisioningKey } from "../worker/provisioned-keys";
 import { razorpayKeysWork } from "../razorpay";
+import { twilioKeysWork } from "../twilio";
 import { directory, syncSessionCount } from "../worker/stores";
 
 const methodNotAllowed = () => jsonError("method not allowed", 405);
@@ -40,6 +49,8 @@ export async function handleAdmin(
     "provisioning-key",
     "payments",
     "razorpay",
+    "twilio",
+    "whatsapp-signup",
   ];
   if (!known.includes(route)) return undefined;
   if (!trustedCaller(request, env)) return jsonError("unauthorized", 401);
@@ -49,6 +60,8 @@ export async function handleAdmin(
   if (route === "provisioning-key") return await handleProvisioningKey(request, env);
   if (route === "payments") return await handlePayments(request, env);
   if (route === "razorpay") return await handleRazorpay(request, env);
+  if (route === "twilio") return await handleTwilio(request, env);
+  if (route === "whatsapp-signup") return await handleWhatsappSignup(request, env);
   if (route === "business-requests")
     return await handleBusinessRequests(request, env, url, segments);
   if (route === "stats") {
@@ -93,6 +106,8 @@ async function handleSettings(request: Request, env: Env): Promise<Response> {
   }
   if (request.method === "PATCH" || request.method === "POST") {
     const body = await request.json().catch(() => undefined);
+    const refused = await refuseNonZdrSettings(body, await dir.storedSettings());
+    if (refused) return refused;
     const saved = await dir.setSettings(body);
     if ("error" in saved) return jsonError(saved.error, 400);
     // The owner who just changed a value must not be served the cached copy.
@@ -100,6 +115,36 @@ async function handleSettings(request: Request, env: Env): Promise<Response> {
     return json({ ...saved, fields: SETTINGS_FIELDS });
   }
   return methodNotAllowed();
+}
+
+/**
+ * Refuse a settings patch naming a model with no Zero Data Retention endpoint. Only the
+ * fields being patched are checked, so a document saved before the rule can be put right
+ * one field at a time. A malformed patch is left for `setSettings` to explain.
+ */
+async function refuseNonZdrSettings(
+  body: unknown,
+  current: StoredSettings
+): Promise<Response | undefined> {
+  if (typeof body !== "object" || body === null) return undefined;
+  let next: StoredSettings;
+  try {
+    next = validateSettingsPatch(body, current);
+  } catch (err) {
+    if (err instanceof SettingsError) return undefined;
+    throw err;
+  }
+  const patched = Object.fromEntries(
+    Object.keys(body).map((key) => [key, next[key as keyof StoredSettings]])
+  ) as StoredSettings;
+  try {
+    await refuseNonZdr(settingsModels(patched));
+  } catch (err) {
+    if (err instanceof NotZdrError) return jsonError(err.message, 400);
+    if (err instanceof ZdrUnavailableError) return jsonError(err.message, 503);
+    throw err;
+  }
+  return undefined;
 }
 
 /**
@@ -219,6 +264,67 @@ async function handleRazorpay(request: Request, env: Env): Promise<Response> {
   }
   await dir.setRazorpayKeys(patch);
   return json(await view());
+}
+
+/**
+ * Twilio's credentials, for buying Business Phone Numbers: the account SID (AC…) and an
+ * API key (SK…) with its secret. The SIDs are shown; the secret is write-only, shown by
+ * its last four characters. PATCH sets any of the three; a blank one removes it. Once all
+ * three are set, Twilio must accept them together.
+ */
+async function handleTwilio(request: Request, env: Env): Promise<Response> {
+  const dir = directory(env);
+  const view = async () => {
+    const keys = await dir.twilioKeys();
+    return {
+      account_sid: keys.account_sid,
+      api_key_sid: keys.api_key_sid,
+      api_key_secret: { set: Boolean(keys.api_key_secret), hint: keys.api_key_secret.slice(-4) },
+    };
+  };
+  if (request.method === "GET") return json(await view());
+  if (request.method !== "PATCH") return methodNotAllowed();
+  const body = await readJson<Record<string, unknown>>(request);
+  const names = (["account_sid", "api_key_sid", "api_key_secret"] as const).filter((f) => body[f] !== undefined);
+  if (!names.length) return jsonError("Give account_sid, api_key_sid or api_key_secret.", 400);
+  const patch = Object.fromEntries(
+    names.map((f) => [f, typeof body[f] === "string" ? body[f].trim().slice(0, 200) : ""])
+  ) as Partial<Record<(typeof names)[number], string>>;
+  if (patch.account_sid && !/^AC[0-9a-f]{32}$/.test(patch.account_sid)) {
+    return jsonError("A Twilio account SID is AC followed by 32 hex characters.", 400);
+  }
+  // The account SID works here too, with the account's auth token as the secret.
+  if (patch.api_key_sid && !/^(SK|AC)[0-9a-f]{32}$/.test(patch.api_key_sid)) {
+    return jsonError("A Twilio API key SID is SK (or the account SID, AC) followed by 32 hex characters.", 400);
+  }
+  const next = { ...(await dir.twilioKeys()), ...patch };
+  if (next.account_sid && next.api_key_sid && next.api_key_secret && !(await twilioKeysWork(next))) {
+    return jsonError("Twilio didn't accept that account SID and API key together.", 400);
+  }
+  await dir.setTwilioKeys(patch);
+  return json(await view());
+}
+
+/**
+ * Meta's Embedded Signup ids, which the WhatsApp for Business card opens signup with: the
+ * Meta app, its Facebook Login for Business configuration, and Twilio's Partner Solution.
+ * None is secret. PATCH sets any of the three; a blank one removes it.
+ */
+async function handleWhatsappSignup(request: Request, env: Env): Promise<Response> {
+  const dir = directory(env);
+  if (request.method === "GET") return json(await dir.whatsappSignup());
+  if (request.method !== "PATCH") return methodNotAllowed();
+  const body = await readJson<Record<string, unknown>>(request);
+  const names = (["app_id", "config_id", "solution_id"] as const).filter((f) => body[f] !== undefined);
+  if (!names.length) return jsonError("Give app_id, config_id or solution_id.", 400);
+  const patch: Partial<Record<(typeof names)[number], string>> = {};
+  for (const f of names) {
+    const value = typeof body[f] === "string" ? body[f].trim() : "";
+    if (value && !/^\d{1,32}$/.test(value)) return jsonError(`${f} is digits only.`, 400);
+    patch[f] = value;
+  }
+  await dir.setWhatsappSignup(patch);
+  return json(await dir.whatsappSignup());
 }
 
 /** An https URL's host, or "" for anything else. */

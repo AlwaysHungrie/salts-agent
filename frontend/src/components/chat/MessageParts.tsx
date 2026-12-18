@@ -36,6 +36,13 @@ export const TOOL_LABELS: Record<
     "Could not remove from list",
   ],
   delete_list: ["Deleting list", "Deleted list", "Could not delete list"],
+  define_columns: ["Changing columns", "Changed columns", "Could not change columns"],
+  set_summaries: ["Setting totals", "Set totals", "Could not set totals"],
+  add_rows: ["Adding rows", "Added rows", "Could not add rows"],
+  update_rows: ["Updating rows", "Updated rows", "Could not update rows"],
+  remove_rows: ["Removing rows", "Removed rows", "Could not remove rows"],
+  read_sheet: ["Reading sheet", "Read sheet", "Could not read sheet"],
+  query_sheet: ["Working out", "Worked out", "Could not work it out"],
 };
 
 export function toolLabel(tool: ToolData) {

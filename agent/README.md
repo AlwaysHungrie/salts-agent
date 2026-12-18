@@ -14,9 +14,20 @@ false for a model that cannot be sent an image, and leaving it out means it can;
 the one thing that cannot be looked up, and getting it wrong means a photo fails at the
 provider instead of at the upload.
 
-Meta settings may go further and name any OpenRouter id at all, with its own answer to
-the same question and an optional `label` (which carries nicknames the same way) — see
-the model list in that dialog.
+Meta settings may go further and name any OpenRouter id with a Zero Data Retention
+endpoint, with its own answer to the same question and an optional `label` (which carries
+nicknames the same way) — see the model list in that dialog.
+
+### Zero Data Retention only
+
+Every OpenRouter call carries `provider: { data_collection: "deny", zdr: true }`
+(`NO_TRAIN` in `src/openrouter.ts`), so OpenRouter routes only to endpoints that keep no
+prompt and train on none, whichever key pays. A model with no such endpoint is refused
+when it is saved — in a config or meta patch, at agent or fleet creation, and in the
+deployment settings — against OpenRouter's public list
+(`GET https://openrouter.ai/api/v1/endpoints/zdr`, cached an hour per isolate; see
+`src/zdr.ts`). A save naming a model while that list cannot be read answers 503. A model
+saved before the rule fails at the call, and the chat says to pick another.
 
 ## Deployment settings
 
@@ -170,6 +181,31 @@ keeps each sent payment in the browser until a key comes of it and checks it aga
 the wallet opens; the wallet also takes a pasted transaction id ("Paid but didn't get a
 key?").
 
+### WhatsApp for Business: connecting a number
+
+Each business gets its own WhatsApp Business account (WABA), made through Meta's Embedded
+Signup with Salts as a Meta Tech Provider and Twilio as the BSP. Twilio maps one WABA to one
+Twilio account, so each number's business gets a Twilio subaccount. Steps, from the
+agent's settings card (all `may.member`, and only the number's owner may run them):
+
+1. `POST /api/agents/:id/whatsapp-business/prepare` opens the subaccount
+   (`POST /2010-04-01/Accounts.json`; needs the deployment's account SID and auth token,
+   not an API key). A bought number is then moved into it and its `SmsUrl` set to
+   `POST /twilio/sms/:numberId`, which checks `X-Twilio-Signature` against the
+   subaccount's auth token and keeps the code in the text. Safe to repeat.
+2. The card opens Embedded Signup (`FB.login` with the configuration id and
+   `extras.setup.solutionID`). The user makes or picks the WABA there and verifies the
+   number. For a bought number, the card polls `GET /api/agents/:id/whatsapp-business`
+   and shows the code Meta texted to it.
+3. `POST /api/agents/:id/whatsapp-business/connect { waba_id, display_name }` creates the
+   WhatsApp sender in the subaccount (`POST messaging.twilio.com/v2/Channels/Senders`).
+   `GET` refreshes its status from Twilio until it is `ONLINE` or `OFFLINE`.
+
+Setup state is stored on the number's `phone_numbers` row (`wa_*`, `waba_id`). A moved
+number is released from its subaccount. The Meta app id, Embedded Signup configuration id
+and Twilio Partner Solution id are set from the admin CLI's Payments tab
+(`GET|PATCH /api/admin/whatsapp-signup`). The card stays closed until all three are set.
+
 Attachment bytes (images, voice-note clips) live in R2, not in the session's SQLite.
 Create the bucket once before deploying — `wrangler dev` simulates it locally:
 
@@ -209,6 +245,7 @@ curl -X POST http://localhost:8787/agents/session-agent/my-session/chat \
 | `GET\|POST /agents/session-agent/:id/files` | List pending attachments / upload one |
 | `GET\|DELETE /agents/session-agent/:id/files/:fileId` | Image bytes / drop a pending attachment |
 | `GET /agents/session-agent/:id/lists` | The owner's lists with their entries (User lists); `enabled: false` and none while it is off |
+| `GET\|DELETE /api/account` | The signed-in user's own account (a Salts session token only, never an API key or OAuth app token). `GET` → `{ blockers }`; `DELETE` deactivates it, or 409 with the blockers: agents they administer, Tokens Wallet keys, business numbers. Clears their lists, agent limit, business requests, paired computers and message balance; keeps payment records, the starter grant and memberships on others' agents. The web app then deletes the Clerk user |
 | `GET /agents/session-agent/:id/tasks` | Tasks this session scheduled |
 | `DELETE /agents/session-agent/:id/tasks/:taskId` | Cancel one |
 | `GET\|POST /api/agents` | List / create agents — `{ name, openrouter_api_key?, allowed_emails?, meta? }` (`meta.defaults.openrouter_key_id` picks a wallet key), and a key that OpenRouter rejects is a 400 that creates nothing. `GET` lists only what the caller may open |
@@ -401,6 +438,21 @@ CIMD moves over on its next connect. The scopes requested are the MCP server's o
 the `scope` in its 401 challenge, then its resource metadata's `scopes_supported`, and
 the authorization server's list only when the MCP server names none.
 
+MCP calls that get `429 Too Many Requests` are sent again after the `Retry-After` wait
+(1 s when none is given), at most 5 times and within 30 s; past that the call fails
+naming the wait. Swiggy's order tools (`place_food_order`, `checkout` on `mcp.swiggy.com` and
+`mcp-staging.swiggy.com`) are never called from a turn (`src/session/orders.ts`). The call
+is held: Salts reads the cart from Swiggy itself and emails the agent owner a 6-digit code
+with the order (Cloudflare Email Service, binding `EMAIL`, sender `EMAIL_FROM`). A chat
+message that is exactly that code is checked before any turn, on the web, the API and every
+channel. The model never sees it. On a match Salts calls the tool with the held arguments and
+the turn runs with a note saying what Swiggy replied. Only the code's hash is stored. It
+works once, for 10 minutes, and 5 wrong tries cancel the order. A different order needs a
+new code. The `swiggy_live_orders` setting (admin-cli Defaults, shipped as 0) decides
+whether a correct code really sends the order: at 0 the whole flow runs but nothing is sent
+to Swiggy, and the agent is told it was a test. `wrangler dev` only logs the email (the code is in the console). Sending needs
+salts.dev onboarded under Email Service in the Cloudflare dashboard.
+
 ## Commands
 
 A message that is nothing but a bang command is handled before a turn starts, the same
@@ -451,13 +503,14 @@ that page renders, so a new capability needs no frontend change.
 | Image input | a multimodal model | — |
 | Image generation | an OpenRouter image model (one that takes image input, to edit images by id via `image_ids`) | `generate_image` |
 | Audio input | a transcription model | `transcribe_audio` |
-| Voice notes | a voice model; Telegram or WhatsApp | `send_voice_note` |
+| Voice notes | a text-to-speech model (OpenRouter `/audio/speech`, `pcm` output); Telegram or WhatsApp | `send_voice_note` |
 | Schedule tasks | — | `schedule_task`, `list_scheduled_tasks`, `cancel_scheduled_task` |
 | Telegram | bot token (the username is read from Telegram on save), whitelists | — |
 | WhatsApp | a Meta app and number ([docs/whatsapp-setup.md](../docs/whatsapp-setup.md)) | — |
 | MCP servers | the server's URL, or a catalogue template | the server's own |
 | Private Memory | — | `remember`, `recall` |
-| User lists | — | `create_list`, `read_list`, `add_to_list`, `edit_list_item`, `remove_from_list`, `delete_list` |
+| User lists | — | `create_list`, `read_list`, `add_to_list`, `edit_list_item`, `remove_from_list`, `delete_list`; sheets: `define_columns`, `set_summaries`, `add_rows`, `update_rows`, `remove_rows`, `read_sheet`, `query_sheet` |
+| Google Calendar | the deployment's Google OAuth client; the user connects their Google account | `list_calendars`, `list_calendar_events`, `create_calendar_event`, `update_calendar_event`, `delete_calendar_event` |
 | Wallet | networks (RPC URL and tokens) for balances and sends | `wallet_address`, `wallet_balance`, `wallet_transfer`, `send_transaction`, `sign_evm_transaction`, `sign_evm_typed_data`, `sign_solana_transaction` |
 
 **User lists** are kept per account, not per agent: one `UserLists` Durable Object per owner
@@ -467,6 +520,66 @@ and how many entries each holds (entries are read with `read_list`), along with 
 instructions on when to use them; while it is off nothing is loaded and the tools are not
 offered. The files view shows the lists above the chat's own files. Ceilings are the
 `max_user_lists`, `max_list_items` and `max_list_item_chars` deployment settings.
+
+A list has a `kind`: `doc` (entries of text, as above; every list made before sheets is
+one) or `sheet`, a small spreadsheet ([src/registry/sheet.ts](src/registry/sheet.ts)).
+A sheet has ordered columns, each `text`, `number`, `date` (yyyy-mm-dd), `bool` or
+`choice` (fixed options), optionally required. A number column may carry a display
+`format` (`{style: number|currency|percent, decimals?, currency?}`); stored values and
+formulas see the plain number. A column with a `formula` is computed: a row-level
+expression over the same row's columns and the sheet's summaries by name (`qty * price -
+courier`, `amount * tax_rate`), never set by a row. A summary is a named whole-sheet
+formula (`total_profit = SUM(profit)`, `best = INDEX(product, MATCH(MAX(profit), profit,
+0))`) in which a column name stands for the whole column; a summary that is a plain value
+(`tax_rate = 0.18`) is a named constant the computed columns share. A rename carries into
+every formula and summary that uses the old name. Rows store input
+values only (by column id, so a rename leaves them alone); formulas are evaluated on
+every read by [HyperFormula](https://hyperformula.handsontable.com) (GPL-3.0, licence key
+`gpl-v3`), built from the stored rows and thrown away, with column names translated to
+cell references internally. Every write is checked in the object, all or none, with
+errors written for the model: unknown columns, wrong types, missing required values,
+choices outside the options; formulas with unknown names, cell references, functions
+outside the allow-list (`FORMULA_FUNCTIONS`), circular references or over the length
+limit; a retype or new required column that existing rows do not fit. An evaluation
+error in a cell (`#DIV/0!`) is returned as that string, never as 0, and carries into
+totals. `query_sheet` groups and aggregates in code over the evaluated rows. The
+per-turn index shows each sheet's columns, summaries with values and latest three rows
+until `lists_context_chars` is spent, then only its name and row count. Sheet ceilings:
+`max_sheet_columns`, `max_sheet_rows`, `max_sheet_summaries`, `max_formula_chars`,
+`max_sheet_cell_chars`, `sheet_read_page_rows`; docs and sheets count together against
+`max_user_lists`. A sheet at the shipped limits (5,000 rows × 30 columns) evaluates in
+about 1.2 s; `test/sheet-cpu.test.ts` guards it.
+
+The user edits sheets from the Files dialog's grid through
+`POST /agents/session-agent/{sessionId}/lists/{listId}/rows` with `{ add, update, remove }`:
+`UserLists.editSheet` applies all three in one transaction, checked like the tools' writes,
+and answers with the sheet evaluated (400 with the problems when refused). Column and
+summary changes go through
+`POST /agents/session-agent/{sessionId}/lists/{listId}/structure` with `{ columns, summaries
+}`, the same changes as `define_columns` and `set_summaries`
+(`UserLists.editStructure`). The Files dialog's Excel download is built in the browser
+([frontend/src/lib/sheet-xlsx.ts](../frontend/src/lib/sheet-xlsx.ts)): computed columns
+and summaries become real Excel formulas with their evaluated values cached.
+Off while User lists is off; guests cannot reach either.
+
+**Google Calendar** connects one Google account per agent over OAuth (PKCE, offline
+access) and calls the Calendar REST API with its token. Google takes neither CIMD nor
+dynamic registration, so the deployment holds one OAuth client: create a **Web
+application** client in Google Cloud Console with the Calendar API enabled, add
+`https://<worker>/api/google/oauth/callback` as an authorized redirect URI (for
+production, staging and `http://localhost:8787` as needed), and set
+`wrangler secret put GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` (per environment; in
+`agent/.dev.vars` for `wrangler dev`). Unset, the capabilities page shows the capability as
+not set up. Scopes are `calendar.events` and `calendar.calendarlist.readonly`; both are
+sensitive, so until the consent screen is verified by Google, only the project's test users
+can connect. Tokens live in the registry's `google_calendar` table, never on `config`, and
+are refreshed there (one refresh per agent at a time); a refused refresh ends the connection.
+Routes: `GET /api/agents/:id/google-calendar` (the connected account, never a token),
+`POST .../google-calendar/connect { return_to }` → `{ authorize_url }`, and
+`POST .../google-calendar/disconnect`, which also revokes the token at Google. Google's
+redirect lands on `GET /api/google/oauth/callback`, outside the identity gate (the state
+parked on the agent is the proof), and goes back to `return_to` with `gcal_connected` or
+`gcal_error`.
 
 **Tool capabilities** hand the model functions it may call. A turn runs up to `max_tool_rounds`
 tool rounds (a deployment setting) — call, run, feed the results back — before it must answer, on both the streaming

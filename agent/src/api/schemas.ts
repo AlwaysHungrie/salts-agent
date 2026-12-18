@@ -11,7 +11,9 @@ import type {
   MetaSettings,
   SessionPage,
   SessionRow,
+  GoogleCalendarView,
   UserList,
+  SheetView,
 } from "../registry";
 import type { publicAttachment } from "../session/files";
 import type { StoredMessage, TranscriptPage } from "../session/types";
@@ -57,6 +59,10 @@ export const ConfigSchema = z
     model: z.string(),
     agent_name: z.string(),
     system_prompt: z.string(),
+    time_zone: z.string().openapi({
+      description:
+        "The user's IANA time zone, e.g. Asia/Kolkata; messages are stamped in it. Empty is UTC.",
+    }),
     private_notes: z.string(),
     public_notes: z.string(),
     temperature: z.number(),
@@ -74,10 +80,12 @@ export const ConfigSchema = z
     cap_memory: flag,
     cap_telegram: flag,
     cap_whatsapp: flag,
+    cap_whatsapp_business: flag,
     cap_mcp: flag,
     cap_wallet: flag,
     cap_youtube: flag,
     cap_user_lists: flag,
+    cap_google_calendar: flag,
     openrouter_api_key: z.string(),
     openrouter_key_id: z.string(),
     brave_api_key: z.string(),
@@ -317,13 +325,68 @@ export const TaskSchema = z
   .openapi("Task");
 pin<Same<z.infer<typeof TaskSchema>, ScheduledTask>>();
 
+export const GoogleCalendarSchema = z
+  .object({
+    connected: z.boolean(),
+    email: z.string().openapi({ description: "The connected Google account." }),
+    last_error: z
+      .string()
+      .openapi({ description: "Why the connection last failed; empty when it works." }),
+    connected_at: z.number(),
+  })
+  .openapi("GoogleCalendarConnection");
+pin<Same<z.infer<typeof GoogleCalendarSchema>, GoogleCalendarView>>();
+
+const SheetCellSchema = z.union([z.string(), z.number(), z.boolean(), z.null()]).openapi({
+  description: 'A cell\'s value. An evaluation error is its spreadsheet string, e.g. "#DIV/0!".',
+});
+
+export const NumberFormatSchema = z
+  .object({
+    style: z.enum(["number", "currency", "percent"]),
+    decimals: z.number().int().min(0).max(6).optional(),
+    currency: z.string().optional().openapi({ description: "ISO 4217 code, for currency." }),
+  })
+  .openapi("NumberFormat", {
+    description: "How a number column is shown. Display only: formulas see the plain number.",
+  });
+
+export const SheetViewSchema = z
+  .object({
+    columns: z.array(
+      z.object({
+        name: z.string(),
+        type: z.enum(["text", "number", "date", "bool", "choice"]),
+        required: z.boolean(),
+        options: z.array(z.string()).optional(),
+        formula: z.string().optional().openapi({
+          description:
+            "Set on a computed column: its row-level formula over other columns and summaries.",
+        }),
+        format: NumberFormatSchema.optional(),
+      })
+    ),
+    summaries: z.array(z.object({ name: z.string(), formula: z.string(), value: SheetCellSchema })),
+    rows: z.array(z.object({ id: z.number(), values: z.record(z.string(), SheetCellSchema) })),
+  })
+  .openapi("SheetView");
+pin<Same<z.infer<typeof SheetViewSchema>, SheetView>>();
+
 export const UserListSchema = z
   .object({
     id: z.number(),
     name: z.string(),
     description: z.string(),
+    kind: z.enum(["doc", "sheet"]).openapi({
+      description: "A doc is a list of text entries; a sheet has typed columns and formulas.",
+    }),
     updated_at: z.number(),
-    items: z.array(z.object({ id: z.number(), text: z.string() })),
+    items: z.array(z.object({ id: z.number(), text: z.string() })).openapi({
+      description: "A doc's entries; empty on a sheet.",
+    }),
+    sheet: SheetViewSchema.optional().openapi({
+      description: "A sheet's columns, summaries and rows, evaluated. Absent on a doc.",
+    }),
   })
   .openapi("UserList");
 pin<Same<z.infer<typeof UserListSchema>, UserList>>();

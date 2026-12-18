@@ -15,6 +15,12 @@ import {
 import { agentHeaders } from "@/lib/upstream";
 
 export const dynamic = "force-dynamic";
+
+/** The browser's `x-time-zone`, passed on to the agent when it sent one. */
+function timeZoneOf(request: Request): Record<string, string> {
+  const zone = request.headers.get("x-time-zone")?.trim().slice(0, 100);
+  return zone ? { "x-time-zone": zone } : {};
+}
 export const maxDuration = 300;
 
 /** A tool the agent ran mid-turn, streamed so the UI can say what is happening. */
@@ -276,7 +282,12 @@ export async function POST(
     execute: async ({ writer }) => {
       const upstream = await fetch(agentUrl(id, "stream"), {
         method: "POST",
-        headers: { "content-type": "application/json", ...(await agentHeaders()) },
+        headers: {
+          "content-type": "application/json",
+          ...(await agentHeaders()),
+          // The browser's time zone, which an agent without one adopts.
+          ...timeZoneOf(request),
+        },
         body: JSON.stringify({ message: text, retry }),
         signal: request.signal,
       });
