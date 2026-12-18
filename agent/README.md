@@ -74,7 +74,7 @@ for that one and the preflight lets it through.
 ```bash
 cp .dev.vars.example .dev.vars   # optional: holds API_SECRET, the admin key
 npm install
-npm run dev                       # wrangler dev on http://localhost:8787
+npm run dev                       # wrangler dev on http://localhost:8788
 ```
 
 A fresh local database has no deployment settings, so every request returns 503 until
@@ -226,7 +226,7 @@ node scripts/chat.mjs my-session "what is a durable object?"
 Or with curl:
 
 ```bash
-curl -X POST http://localhost:8787/agents/session-agent/my-session/chat \
+curl -X POST http://localhost:8788/agents/session-agent/my-session/chat \
   -H 'content-type: application/json' \
   -d '{"message":"what is a durable object?"}'
 ```
@@ -567,7 +567,7 @@ access) and calls the Calendar REST API with its token. Google takes neither CIM
 dynamic registration, so the deployment holds one OAuth client: create a **Web
 application** client in Google Cloud Console with the Calendar API enabled, add
 `https://<worker>/api/google/oauth/callback` as an authorized redirect URI (for
-production, staging and `http://localhost:8787` as needed), and set
+production, staging and `http://localhost:8788` as needed), and set
 `wrangler secret put GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` (per environment; in
 `agent/.dev.vars` for `wrangler dev`). Unset, the capabilities page shows the capability as
 not set up. Scopes are `calendar.events` and `calendar.calendarlist.readonly`; both are

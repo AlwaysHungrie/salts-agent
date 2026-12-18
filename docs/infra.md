@@ -249,9 +249,9 @@ migrations or data changes.
 
 ```sh
 cd agent
-npm run dev    # Worker on http://localhost:8787
+npm run dev    # Worker on http://localhost:8788
 ```
 
 Local secrets go in `agent/.dev.vars` (layout in `agent/.dev.vars.example`). Point the
-web app at the local Worker by setting `AGENT_URL=http://localhost:8787` in
+web app at the local Worker by setting `AGENT_URL=http://localhost:8788` in
 `frontend/.env.local`.

@@ -34,7 +34,7 @@ Two terminals.
 
 ```bash
 # 1. the agent
-cd agent && npm install && npm run dev        # http://localhost:8787
+cd agent && npm install && npm run dev        # http://localhost:8788
 ```
 
 The agent is npm, not pnpm — `package-lock.json` is its lockfile, and installing it

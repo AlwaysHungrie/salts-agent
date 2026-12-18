@@ -5,7 +5,8 @@
   "compatibility_date": "2026-09-07",
   "compatibility_flags": ["nodejs_compat"],
   "observability": { "enabled": true },
-  "dev": { "port": 8787 },
+  // host: keeps OAuth redirects on localhost (Swiggy allowlists localhost:8788), not api.salts.dev.
+  "dev": { "port": 8788, "host": "localhost:8788" },
   // Served on its own domain; the workers.dev URL stays on so existing links keep
   // working (routes switch it off unless it is set).
   "routes": [{ "pattern": "api.salts.dev", "custom_domain": true }],

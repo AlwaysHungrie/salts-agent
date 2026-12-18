@@ -1,7 +1,7 @@
 /** Server-side access to the Cloudflare Worker that hosts the agent. */
 export const AGENT_URL =
   (process.env.USE_LOCAL_AGENT === "true" ? process.env.LOCALHOST_AGENT_URL : process.env.AGENT_URL) ??
-  "http://localhost:8787";
+  "http://localhost:8788";
 
 /**
  * An agent: its own bot, its own settings, its own MCP servers, its own sessions.
