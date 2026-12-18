@@ -7,7 +7,7 @@
  * Cloudflare's own costs are not reported here. See
  * docs/cloudflare-durable-object-costs.md for how to read them from the analytics API.
  */
-const BASE = process.env.AGENT_URL ?? "http://localhost:8787";
+const BASE = process.env.AGENT_URL ?? "http://localhost:8788";
 const [session = "demo", ...rest] = process.argv.slice(2);
 const arg = rest.join(" ").trim();
 const root = `${BASE}/agents/session-agent/${session}`;

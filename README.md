@@ -66,7 +66,7 @@ app), create an agent. Takes a few minutes; the
 git clone https://github.com/AlwaysHungrie/salts-agent && cd salts-agent
 
 # terminal 1: the agent
-cd agent && npm install && npm run dev               # http://localhost:8787
+cd agent && npm install && npm run dev               # http://localhost:8788
 
 # terminal 2: default settings (once), then the web app
 cd admin-cli && npm install && npm run init -- --dev
