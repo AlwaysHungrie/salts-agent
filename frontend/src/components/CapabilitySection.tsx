@@ -477,12 +477,15 @@ export function CapabilitySection({
 
           {children}
 
+          {/* A blank line in the note starts a new paragraph. */}
           {capability.note && (
-            <p
-              className={`whitespace-pre-line text-xs leading-[1.33] ${tint ? "text-muted" : "text-faint"}`}
+            <div
+              className={`flex flex-col gap-2 text-xs leading-[1.33] ${tint ? "text-muted" : "text-faint"}`}
             >
-              {capability.note}
-            </p>
+              {capability.note.split(/\n\s*\n/).map((paragraph, i) => (
+                <p key={i}>{paragraph}</p>
+              ))}
+            </div>
           )}
 
           {!ready && capability.fields.length > 0 && (

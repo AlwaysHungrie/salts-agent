@@ -198,7 +198,7 @@ function SandboxTime({ sandbox }: { sandbox: Sandbox }) {
       </div>
       {quota > 0 ? (
         <>
-          <div className="mt-3 flex items-center gap-3">
+          <div className="mt-3">
             <div
               role="progressbar"
               aria-label="Sandbox time used this month"
@@ -213,13 +213,10 @@ function SandboxTime({ sandbox }: { sandbox: Sandbox }) {
                 style={{ width: `${usedPercent}%` }}
               />
             </div>
-            <span className="shrink-0 text-xs font-semibold tabular-nums leading-[1.33]">
-              {hoursAndMinutes(left)} of {hoursAndMinutes(quota)}
-            </span>
           </div>
           <span className="text-muted mt-1 block text-xs font-light leading-[1.33]">
             {left > 0
-              ? `Time remaining, Resets ${resets}`
+              ? `${hoursAndMinutes(left)} of ${hoursAndMinutes(quota)} remaining, Resets ${resets}`
               : `No time remaining, Resets ${resets}`}
           </span>
         </>

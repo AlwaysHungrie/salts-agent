@@ -434,9 +434,10 @@ export const CAPABILITIES: Capability[] = [
     label: "Google Sheets",
     summary:
       "Connect Google Sheets to let your agent create spreadsheets, analyse your data and keep the results up to date.",
+    // A blank line starts a new paragraph on the capabilities page.
     note:
-      "Anyone who can chat with this agent can read and change the spreadsheets it makes.\n" +
-      "The sandbox is where your agent works on your data and runs its calculations. Each account has a monthly time limit. The sandbox turns off when it isn't in use, and your agent turns it back on when it's needed.",
+      "The sandbox is where your agent works on your data and runs its calculations. Each account has a monthly time limit. The sandbox turns off when it isn't in use, and your agent turns it back on when it's needed.\n\n" +
+      "Anyone who can chat with this agent can read and change the spreadsheets it makes.",
     // The connection and the sandbox's status come first; its tools follow.
     preview: true,
     tools: [],

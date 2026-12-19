@@ -105,7 +105,7 @@ After you switch it on, click **Connect** and sign in with your Google account. 
 Under the connection you'll see your **Sandbox**:
 
 - **Active** or **Inactive** shows whether the sandbox is working right now. It turns on when your agent needs it, and turns off a few minutes after it finishes.
-- The bar fills up as your account uses its sandbox time, and the time beside it is what you have left this month. All of your agents share the same monthly time, and it starts over on the first of each month.
+- The bar fills up as your account uses its sandbox time, and the line under it shows what you have left this month. All of your agents share the same monthly time, and it starts over on the first of each month.
 
 Anyone who can talk to your agent can read and change the sheets it makes. To stop your agent using your Google account, click **Disconnect**. That also removes your agent's access from your Google account.
 
