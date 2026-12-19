@@ -101,26 +101,55 @@ type ManifestTab = {
   kind: "data" | "output";
   about: string;
   formats: (ColumnFormat | null)[];
+  /** Plain-word steps from the data to this tab. */
+  steps: string[];
+  /** Per column, how it is worked out ("" for none). */
+  notes: string[];
 };
 
-/** The sheet's first tab: what the project is, when it last ran, and what each tab shows. */
+/** When a run happened, in the agent's time zone (UTC when it has none), saying which. */
+export function runTime(ranAt: number, timeZone: string): string {
+  const zone = timeZone || "UTC";
+  const when = new Intl.DateTimeFormat("en-GB", {
+    timeZone: zone,
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).format(new Date(ranAt));
+  return `${when} (${zone})`;
+}
+
+/**
+ * The sheet's first tab: what the project is and when it last ran, what the results show
+ * (the pipeline's findings), then each tab: what it shows and the steps that make it.
+ */
 export function aboutTab(
   name: string,
   ranAt: number,
-  tabs: { title: string; about: string }[]
+  timeZone: string,
+  findings: string[],
+  tabs: { title: string; about: string; steps?: string[] }[]
 ): OutputTab {
-  const when = new Date(ranAt).toISOString().slice(0, 16).replace("T", " ");
   const cells: unknown[][] = [
     [name, ""],
-    ["Last run", `${when} UTC`],
+    ["Last run", runTime(ranAt, timeZone)],
     [
       "How this works",
       "Your agent builds every tab from your files with a Python pipeline. To change something, ask the agent: edits made here are replaced on the next run.",
     ],
-    ["", ""],
-    ["Tab", "What it shows"],
-    ...tabs.map((t) => [t.title, t.about || "—"]),
   ];
+  if (findings.length) {
+    cells.push(["", ""], ["What we found", ""]);
+    findings.forEach((f, i) => cells.push([`${i + 1}.`, f]));
+  }
+  cells.push(["", ""], ["Tab", "What it shows, and how it is worked out"]);
+  for (const t of tabs) {
+    const steps = (t.steps ?? []).map((step, i) => `${i + 1}. ${step}`);
+    cells.push([t.title, [t.about || "—", ...steps].join("\n")]);
+  }
   return { title: ABOUT, cells, kind: "about", formats: [null, null] };
 }
 
@@ -138,7 +167,11 @@ in pandas and end with outputs, one tab each:
     from salts import raw, Tab
     orders = raw("orders.xlsx", "Orders")
     by_region = orders.groupby("Region", as_index=False)["Sales"].sum()
-    outputs = {"By region": Tab(by_region, about="Sales per region", formats={"Sales": "currency"})}
+    outputs = {"By region": Tab(by_region, about="Sales per region",
+                                steps=["Take every order.", "Add up Sales for each Region."],
+                                formats={"Sales": "currency"})}
+    top = by_region.sort_values("Sales").iloc[-1]
+    findings = [f"{top['Region']} sells the most (By region)."]
 """
 import pandas as pd
 from salts import raw, Tab
@@ -285,7 +318,13 @@ export class ProjectService<R> {
     slug: string,
     maxOutputCells: number
   ): Promise<
-    | { ok: true; ran: { stdout: string }; manifest: ManifestTab[]; tabs: OutputTab[] }
+    | {
+        ok: true;
+        ran: { stdout: string };
+        manifest: ManifestTab[];
+        findings: string[];
+        tabs: OutputTab[];
+      }
     | SandboxRefusal
   > {
     const ran = await this.deps.life.exec(owner, ["python", RUNNER, slug, String(maxOutputCells)]);
@@ -299,6 +338,8 @@ export class ProjectService<R> {
     const manifestText = await this.deps.life.readRunOutput(`${slug}/manifest.json`);
     if (!manifestText.ok) return manifestText;
     const manifest = JSON.parse(manifestText.text) as ManifestTab[];
+    const findingsText = await this.deps.life.readRunOutput(`${slug}/findings.json`);
+    if (!findingsText.ok) return findingsText;
     const tabs: OutputTab[] = [];
     for (const m of manifest) {
       const grid = await this.deps.life.readRunOutput(`${slug}/${m.file}`);
@@ -308,9 +349,10 @@ export class ProjectService<R> {
         cells: JSON.parse(grid.text) as unknown[][],
         kind: m.kind,
         formats: m.formats,
+        notes: m.notes,
       });
     }
-    return { ok: true, ran, manifest, tabs };
+    return { ok: true, ran, manifest, findings: JSON.parse(findingsText.text) as string[], tabs };
   }
 
   /**
@@ -319,7 +361,8 @@ export class ProjectService<R> {
    */
   async run(
     owner: string,
-    project: string
+    project: string,
+    timeZone: string
   ): Promise<
     { ok: true; sheet_url: string; tabs: RunTab[]; printed: string; run: string } | SandboxRefusal
   > {
@@ -331,15 +374,18 @@ export class ProjectService<R> {
     // restart with restore takes about a second, while staying up costs the idle window.
     await this.deps.life.stop();
     if (!read.ok) return read;
-    const { ran, manifest, tabs } = read;
+    const { ran, manifest, findings, tabs } = read;
     const ranAt = this.deps.now();
     const about = aboutTab(
       found.name,
       ranAt,
+      timeZone,
+      findings,
       manifest.map((m) => ({
         title: m.title,
         about:
           m.kind === "data" ? `${m.about} ${(m.rows - 1).toLocaleString("en-US")} rows.` : m.about,
+        steps: m.steps,
       }))
     );
     const run = this.deps.newId();

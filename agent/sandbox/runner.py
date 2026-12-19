@@ -1,10 +1,11 @@
 """Run one project's pipeline: python /opt/salts/runner.py <project> <max_cells>.
 
 The project's pipeline.py (in /workspace/<project>) may end with
-    outputs = {"Tab name": Tab(DataFrame, about=..., formats=...) or DataFrame, ...}
+    outputs = {"Tab name": Tab(DataFrame, about=..., steps=..., notes=..., formats=...) or DataFrame, ...}
+    findings = ["A plain sentence on what the results show, naming its tab.", ...]
 Every sheet of every file in data/ is written as a data tab whatever the pipeline does, then
 each output. Each tab is a JSON grid of values (header row first) in
-/tmp/salts-out/<project>/, with a manifest, for the Worker to push to the project's Google
+/tmp/salts-out/<project>/, with a manifest and the findings, for the Worker to push to the project's Google
 Sheet. Outputs go to /tmp, not /workspace, so they are never saved with the workspace.
 """
 
@@ -33,10 +34,15 @@ outputs = ns.get("outputs", {})
 if not isinstance(outputs, dict):
     sys.exit('pipeline.py must end with outputs = {"Tab name": Tab(DataFrame, ...), ...}.')
 
-tabs = []  # (title, frame, kind, about, formats, source)
+try:
+    findings = salts.texts(ns.get("findings"), "findings")
+except ValueError as e:
+    sys.exit(f"pipeline.py: {e}")
+
+tabs = []  # (title, frame, kind, about, formats, source, steps, notes)
 for title, (df, src, sheet) in salts.data_tabs().items():
     named = f", sheet {sheet}" if sheet != os.path.splitext(src)[0] else ""
-    tabs.append((title, df, "data", f"Raw data from {src}{named}, as uploaded.", {}, {"file": src, "sheet": sheet}))
+    tabs.append((title, df, "data", f"Raw data from {src}{named}, as uploaded.", {}, {"file": src, "sheet": sheet}, [], {}))
 
 for title, value in outputs.items():
     tab = value if isinstance(value, salts.Tab) else None
@@ -55,7 +61,11 @@ for title, value in outputs.items():
     # An index that only numbers the rows (as after sorting or filtering) is no data; a named
     # one, or one of labels, is: a pivot's rows.
     numbering = all(n is None for n in df.index.names) and pd.api.types.is_integer_dtype(df.index)
-    tabs.append((name, df.reset_index(drop=numbering), "output", tab.about, tab.formats, None))
+    df = df.reset_index(drop=numbering)
+    missing = [c for c in tab.notes if c not in [str(h) for h in df.columns]]
+    if missing:
+        sys.exit(f"outputs[{name!r}] has notes for {', '.join(map(repr, missing))}, which is not a column of its table.")
+    tabs.append((name, df, "output", tab.about, tab.formats, None, tab.steps, tab.notes))
 
 if not tabs:
     sys.exit("This project has no data files and pipeline.py has no outputs: add a file first.")
@@ -79,10 +89,11 @@ def inferred(df, col):
 shutil.rmtree(out, ignore_errors=True)
 os.makedirs(out)
 manifest = []
-for i, (title, df, kind, about, formats, source) in enumerate(tabs):
+for i, (title, df, kind, about, formats, source, steps, notes) in enumerate(tabs):
     grid = salts.grid(df)
     header = grid[0]
     fmt = [formats.get(c, formats.get(orig)) or inferred(df, orig) for c, orig in zip(header, df.columns)]
+    col_notes = [notes.get(c, "") for c in header]
     with open(f"{out}/{i}.json", "w") as f:
         json.dump(grid, f, default=str, separators=(",", ":"))
     manifest.append({
@@ -94,7 +105,11 @@ for i, (title, df, kind, about, formats, source) in enumerate(tabs):
         "about": about,
         "formats": fmt,
         "source": source,
+        "steps": steps,
+        "notes": col_notes,
     })
 with open(f"{out}/manifest.json", "w") as f:
     json.dump(manifest, f)
+with open(f"{out}/findings.json", "w") as f:
+    json.dump(findings, f)
 print(json.dumps({"tabs": [{"title": m["title"], "rows": m["rows"] - 1, "cols": m["cols"]} for m in manifest]}))

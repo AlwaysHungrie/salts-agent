@@ -170,8 +170,9 @@ export class AnalystSandbox extends DurableObject<Env> {
     return this.projects.editPipeline(owner, project, code);
   }
 
-  runProject(owner: string, project: string) {
-    return this.projects.run(owner, project);
+  /** `timeZone` is the agent's, for the About tab's "Last run"; "" means UTC. */
+  runProject(owner: string, project: string, timeZone: string) {
+    return this.projects.run(owner, project, timeZone);
   }
 
   deleteProject(owner: string, project: string, token: string) {

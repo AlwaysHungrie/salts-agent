@@ -133,6 +133,8 @@ const MANIFEST = JSON.stringify([
     kind: "data",
     about: "Raw data from orders.csv, as uploaded.",
     formats: [null, null],
+    steps: [],
+    notes: ["", ""],
   },
   {
     title: "By region",
@@ -142,10 +144,13 @@ const MANIFEST = JSON.stringify([
     kind: "output",
     about: "Sales per region",
     formats: [null, "currency"],
+    steps: ["Take every order.", "Add up Sales for each Region."],
+    notes: ["", "Sum of Sales."],
   },
 ]);
 const OUTPUTS = {
   "sales/manifest.json": MANIFEST,
+  "sales/findings.json": JSON.stringify(["West sells the most (By region)."]),
   "sales/0.json": JSON.stringify([
     ["Region", "Sales"],
     ["West", 10],
@@ -247,7 +252,7 @@ describe("running a project", () => {
     const s = fakeSheets();
     const { svc, staged, sent } = service(f.life, s.sheets);
     await svc.create("me@x.com", "Sales", "tok");
-    const ran = await svc.run("me@x.com", "Sales");
+    const ran = await svc.run("me@x.com", "Sales", "");
     expect(f.execs[0]).toEqual(["python", RUNNER, "sales", "2000000"]);
     expect(ran).toMatchObject({
       ok: true,
@@ -279,7 +284,7 @@ describe("running a project", () => {
     const f = fakeLife({ outputs: OUTPUTS });
     const { svc, sent } = service(f.life);
     await svc.create("me@x.com", "Sales", "tok");
-    await svc.run("me@x.com", "Sales");
+    await svc.run("me@x.com", "Sales", "");
     expect(f.events).toEqual(["stop"]);
     expect(sent).toHaveLength(1);
   });
@@ -288,7 +293,7 @@ describe("running a project", () => {
     const f = fakeLife({ exec: () => ({ exitCode: 1, stdout: "", stderr: "boom" }) });
     const { svc, sent } = service(f.life);
     await svc.create("me@x.com", "Sales", "tok");
-    expect(await svc.run("me@x.com", "Sales")).toMatchObject({ ok: false });
+    expect(await svc.run("me@x.com", "Sales", "")).toMatchObject({ ok: false });
     expect(f.events).toEqual(["stop"]);
     expect(sent).toEqual([]);
   });
@@ -296,21 +301,40 @@ describe("running a project", () => {
   it("opens the sheet on an About tab saying what each tab shows", async () => {
     const { svc, staged } = service(fakeLife({ outputs: OUTPUTS }).life);
     await svc.create("me@x.com", "Sales", "tok");
-    await svc.run("me@x.com", "Sales");
+    await svc.run("me@x.com", "Sales", "");
     const about = (JSON.parse(staged.get("sales/run-1.json")!) as OutputTab[])[0];
     expect(about.kind).toBe("about");
     expect(about.cells).toContainEqual([
       "Orders (data)",
       "Raw data from orders.csv, as uploaded. 2 rows.",
     ]);
-    expect(about.cells.at(-1)).toEqual(["By region", "Sales per region"]);
+    expect(about.cells.at(-1)).toEqual([
+      "By region",
+      "Sales per region\n1. Take every order.\n2. Add up Sales for each Region.",
+    ]);
+  });
+
+  it("opens the About tab with the pipeline's findings, and puts column notes on the tab", async () => {
+    const { svc, staged } = service(fakeLife({ outputs: OUTPUTS }).life);
+    await svc.create("me@x.com", "Sales", "tok");
+    await svc.run("me@x.com", "Sales", "");
+    const tabs = JSON.parse(staged.get("sales/run-1.json")!) as OutputTab[];
+    const rows = tabs[0].cells.map((r) => r[0]);
+    expect(rows.indexOf("What we found")).toBeLessThan(rows.indexOf("Tab"));
+    expect(tabs[0].cells).toContainEqual(["1.", "West sells the most (By region)."]);
+    expect(tabs[2].notes).toEqual(["", "Sum of Sales."]);
+  });
+
+  it("leaves out the findings section when the pipeline has none", () => {
+    const tab = aboutTab("Sales", 0, "", [], [{ title: "T", about: "x" }]);
+    expect(tab.cells.map((r) => r[0])).not.toContain("What we found");
   });
 
   it("writes a queued run to the sheet, keeps its hashes, and marks the sheet up to date", async () => {
     const s = fakeSheets();
     const { svc, staged } = service(fakeLife({ outputs: OUTPUTS }).life, s.sheets);
     await svc.create("me@x.com", "Sales", "tok");
-    await svc.run("me@x.com", "Sales");
+    await svc.run("me@x.com", "Sales", "");
     expect(await svc.applyUpdate({ project: "sales", run: "run-1" }, "tok")).toEqual({
       ok: true,
       outcome: "written",
@@ -322,7 +346,7 @@ describe("running a project", () => {
       sheet: { run: "run-1", state: "done" },
     });
     // The next write starts from these hashes, so unchanged tabs are not rewritten.
-    await svc.run("me@x.com", "Sales");
+    await svc.run("me@x.com", "Sales", "");
     await svc.applyUpdate({ project: "sales", run: "run-2" }, "tok");
     expect(s.pushes[1].previous).toEqual(
       Object.fromEntries(s.pushes[0].tabs.map((t) => [t.title, JSON.stringify(t.cells)]))
@@ -333,8 +357,8 @@ describe("running a project", () => {
     const s = fakeSheets();
     const { svc, staged } = service(fakeLife({ outputs: OUTPUTS }).life, s.sheets);
     await svc.create("me@x.com", "Sales", "tok");
-    await svc.run("me@x.com", "Sales");
-    await svc.run("me@x.com", "Sales");
+    await svc.run("me@x.com", "Sales", "");
+    await svc.run("me@x.com", "Sales", "");
     expect(await svc.applyUpdate({ project: "sales", run: "run-1" }, "tok")).toEqual({
       ok: true,
       outcome: "skipped",
@@ -346,7 +370,7 @@ describe("running a project", () => {
   it("waits while another write holds the sheet", async () => {
     const { svc, kv } = service(fakeLife({ outputs: OUTPUTS }).life);
     await svc.create("me@x.com", "Sales", "tok");
-    await svc.run("me@x.com", "Sales");
+    await svc.run("me@x.com", "Sales", "");
     kv.set("pushing:sales", { run: "run-0", until: Number.MAX_SAFE_INTEGER });
     expect(await svc.applyUpdate({ project: "sales", run: "run-1" }, "tok")).toMatchObject({
       ok: false,
@@ -362,7 +386,7 @@ describe("running a project", () => {
     });
     const { svc, staged, kv } = service(fakeLife({ outputs: OUTPUTS }).life, s.sheets);
     await svc.create("me@x.com", "Sales", "tok");
-    await svc.run("me@x.com", "Sales");
+    await svc.run("me@x.com", "Sales", "");
     expect(await svc.applyUpdate({ project: "sales", run: "run-1" }, "tok")).toEqual({
       ok: false,
       retry: true,
@@ -384,7 +408,7 @@ describe("running a project", () => {
     });
     const { svc } = service(fakeLife({ outputs: OUTPUTS }).life, s.sheets);
     await svc.create("me@x.com", "Sales", "tok");
-    await svc.run("me@x.com", "Sales");
+    await svc.run("me@x.com", "Sales", "");
     expect(await svc.applyUpdate({ project: "sales", run: "run-1" }, "tok")).toEqual({
       ok: false,
       unauthorized: true,
@@ -399,7 +423,7 @@ describe("running a project", () => {
     });
     const { svc } = service(f.life);
     await svc.create("me@x.com", "Sales", "tok");
-    expect(await svc.run("me@x.com", "Sales")).toEqual({
+    expect(await svc.run("me@x.com", "Sales", "")).toEqual({
       ok: false,
       error: "The pipeline failed (exit 1):\nKeyError: 'Sales'",
     });
@@ -469,10 +493,14 @@ describe("helpers", () => {
     expect(cellValue("-5")).toBe("-5");
   });
 
-  it("dates the About tab's last run", () => {
-    const tab = aboutTab("Sales", Date.UTC(2026, 11, 20, 9, 5), [{ title: "T", about: "" }]);
-    expect(tab.cells[1]).toEqual(["Last run", "2026-12-20 09:05 UTC"]);
+  it("dates the About tab's last run in the agent's time zone, UTC when it has none", () => {
+    const at = Date.UTC(2026, 11, 20, 9, 5);
+    const tab = aboutTab("Sales", at, "Asia/Kolkata", [], [{ title: "T", about: "" }]);
+    expect(tab.cells[1]).toEqual(["Last run", "20 Dec 2026, 14:35 (Asia/Kolkata)"]);
     expect(tab.cells.at(-1)).toEqual(["T", "—"]);
+    expect(aboutTab("Sales", at, "", [], [])).toMatchObject({
+      cells: expect.arrayContaining([["Last run", "20 Dec 2026, 09:05 (UTC)"]]),
+    });
   });
 
   it("titles the starter pipeline without breaking out of its docstring", () => {
@@ -534,6 +562,53 @@ describe("pushing outputs to a sheet", () => {
     const data = calls[2].body.data as { range: string; values: unknown[][] }[];
     expect(data[1]).toEqual({ range: "'Pivot'!A1", values: [["B"], ["'=1+1"]] });
     expect(Object.keys((calls[3].body.requests as object[])[0])).toEqual(["autoResizeDimensions"]);
+  });
+
+  it("notes each header cell, blank ones too, so a dropped note goes away", async () => {
+    const calls = stubSheets(["Orders"]);
+    const noted: OutputTab = {
+      title: "Orders",
+      cells: [
+        ["Region", "Margin"],
+        ["West", 0.1],
+      ],
+      kind: "output",
+      notes: ["", "Profit divided by Sales."],
+    };
+    await pushOutputs("tok", "S", [noted], {});
+    const requests = calls[1].body.requests as Record<string, Record<string, unknown>>[];
+    const notes = requests.find((r) => r.updateCells)!.updateCells as {
+      rows: { values: { note: string }[] }[];
+      fields: string;
+    };
+    expect(notes.fields).toBe("note");
+    expect(notes.rows[0].values).toEqual([{ note: "" }, { note: "Profit divided by Sales." }]);
+  });
+
+  it("wraps the About tab's text at a set width instead of fitting it", async () => {
+    const calls = stubSheets([]);
+    await pushOutputs(
+      "tok",
+      "S",
+      [
+        {
+          title: "About",
+          cells: [
+            ["P", ""],
+            ["Last run", "x"],
+          ],
+          kind: "about",
+        },
+      ],
+      {}
+    );
+    const requests = JSON.stringify(calls[1].body.requests);
+    expect(requests).toContain('"wrapStrategy":"WRAP"');
+    expect(requests).toContain('"pixelSize":640');
+    const fit = (
+      calls[3].body.requests as { autoResizeDimensions: { dimensions: { endIndex: number } } }[]
+    )[0];
+    expect(fit.autoResizeDimensions.dimensions.endIndex).toBe(1);
   });
 
   it("trashes a sheet in Drive, counting one already gone as done", async () => {
@@ -640,6 +715,7 @@ describe("the tools", () => {
       sharedFiles: () => [{ id: "f1", name: "orders.xlsx" }],
       readSharedFile: async () => ({ name: "orders.xlsx", bytes: new ArrayBuffer(3) }),
       ownerEmail: async () => "me@x.com",
+      config: { time_zone: "" },
       sandbox: () => ({
         createProject: async (_o: string, name: string) => ({
           ok: true,
@@ -681,13 +757,14 @@ describe("the tools", () => {
     const ctx = {
       registry: { googleSheetsToken: async () => ({ token: "tok" }) },
       ownerEmail: async () => "me@x.com",
+      config: { time_zone: "Asia/Kolkata" },
       sandbox: () => ({
         editPipeline: async (_o: string, _p: string, code: string) => {
           calls.push(`edit:${code}`);
           return { ok: true };
         },
-        runProject: async () => {
-          calls.push("run");
+        runProject: async (_o: string, _p: string, zone: string) => {
+          calls.push(`run:${zone}`);
           return {
             ok: true,
             sheet_url: "https://docs.google.com/spreadsheets/d/S",
@@ -708,7 +785,7 @@ describe("the tools", () => {
       }),
     } as unknown as ToolContext;
     const out = await tool("edit_pipeline").run({ project: "Sales", code: "outputs = {}" }, ctx);
-    expect(calls).toEqual(["edit:outputs = {}", "run"]);
+    expect(calls).toEqual(["edit:outputs = {}", "run:Asia/Kolkata"]);
     expect(out).toContain("Pivot: 1 rows × 2 columns\nRegion\tSales\nWest\t10");
     expect(out).not.toContain("more rows");
     expect(out).toContain("Ran. The sheet is updating: https://docs.google.com/spreadsheets/d/S");

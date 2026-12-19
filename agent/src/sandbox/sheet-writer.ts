@@ -21,7 +21,12 @@ export type OutputTab = {
   cells: unknown[][];
   kind?: TabKind;
   formats?: (ColumnFormat | null)[];
+  /** Per column, a note on its header cell saying how it is worked out ("" for none). */
+  notes?: string[];
 };
+
+/** The About tab's text column, in pixels: long lines wrap inside it. */
+const ABOUT_TEXT_WIDTH = 640;
 
 type Json = Record<string, unknown>;
 
@@ -107,7 +112,10 @@ const NUMBER_FORMATS: Record<ColumnFormat, Json> = {
   text: { type: "TEXT" },
 };
 
-/** Formatting for a freshly written tab: header row, column formats, About's labels. */
+/**
+ * Formatting for a freshly written tab: header row, its notes, column formats; About's
+ * labels and wrapped text.
+ */
 function formatRequests(t: OutputTab, sheetId: number): Json[] {
   const rows = t.cells.length;
   const cols = Math.max(t.cells[0]?.length ?? 1, 1);
@@ -129,8 +137,36 @@ function formatRequests(t: OutputTab, sheetId: number): Json[] {
   });
   if (t.kind === "about") {
     requests.push(bold({ startColumnIndex: 0, endColumnIndex: 1 }));
+    requests.push({
+      repeatCell: {
+        range: { sheetId, startColumnIndex: 0, endColumnIndex: 2 },
+        cell: { userEnteredFormat: { wrapStrategy: "WRAP", verticalAlignment: "TOP" } },
+        fields: "userEnteredFormat(wrapStrategy,verticalAlignment)",
+      },
+    });
+    requests.push({
+      updateDimensionProperties: {
+        range: { sheetId, dimension: "COLUMNS", startIndex: 1, endIndex: 2 },
+        properties: { pixelSize: ABOUT_TEXT_WIDTH },
+        fields: "pixelSize",
+      },
+    });
     return requests;
   }
+  // Every header cell's note is set, blank ones too, so a note a column lost goes away.
+  requests.push({
+    updateCells: {
+      range: {
+        sheetId,
+        startRowIndex: 0,
+        endRowIndex: 1,
+        startColumnIndex: 0,
+        endColumnIndex: cols,
+      },
+      rows: [{ values: Array.from({ length: cols }, (_, i) => ({ note: t.notes?.[i] ?? "" })) }],
+      fields: "note",
+    },
+  });
   requests.push({
     repeatCell: {
       range: { sheetId, startRowIndex: 0, endRowIndex: 1 },
@@ -168,7 +204,9 @@ function formatRequests(t: OutputTab, sheetId: number): Json[] {
 async function hashOf(tab: OutputTab): Promise<string> {
   const digest = await crypto.subtle.digest(
     "SHA-256",
-    new TextEncoder().encode(JSON.stringify([tab.cells, tab.formats ?? null, tab.kind ?? null]))
+    new TextEncoder().encode(
+      JSON.stringify([tab.cells, tab.formats ?? null, tab.kind ?? null, tab.notes ?? null])
+    )
   );
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
@@ -283,7 +321,8 @@ export async function pushOutputs(
               sheetId: ids.get(t.title),
               dimension: "COLUMNS",
               startIndex: 0,
-              endIndex: Math.max(t.cells[0]?.length ?? 1, 1),
+              // About's text column keeps its set width, so its long lines wrap.
+              endIndex: t.kind === "about" ? 1 : Math.max(t.cells[0]?.length ?? 1, 1),
             },
           },
         })),

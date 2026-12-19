@@ -7,8 +7,17 @@ uploaded. The pipeline's own tables are computed in pandas and written as values
 
     orders = raw("superstore.xlsx", "Orders")
     by_region = orders.groupby("Region", as_index=False)[["Sales", "Profit"]].sum()
+    by_region["Margin"] = by_region["Profit"] / by_region["Sales"]
     outputs = {"Region Summary": Tab(by_region, about="Sales and profit per region",
-                                     formats={"Sales": "currency", "Profit": "currency"})}
+                                     steps=["Take every order in Orders (data).",
+                                            "Add up Sales and Profit for each Region."],
+                                     notes={"Margin": "Profit divided by Sales."},
+                                     formats={"Sales": "currency", "Margin": "percent"})}
+    top = by_region.sort_values("Sales").iloc[-1]
+    findings = [f"{top['Region']} sells the most: {top['Sales']:,.0f} (Region Summary)."]
+
+The About tab lists the findings first, then each tab with its steps; notes go on the
+column headers.
 """
 
 from pathlib import Path
@@ -19,10 +28,23 @@ FORMATS = ("currency", "percent", "integer", "number", "date", "text")
 DATA_SUFFIX = " (data)"
 
 
-class Tab:
-    """An output tab: its table, one line on what it shows, and column formats."""
+def texts(value, what):
+    """A list of plain-text lines, or a ValueError saying what was wrong."""
+    if value is None:
+        return []
+    if not isinstance(value, (list, tuple)) or not all(isinstance(v, str) for v in value):
+        raise ValueError(f"{what} must be a list of strings.")
+    return [v.strip() for v in value if v.strip()]
 
-    def __init__(self, df, about="", formats=None):
+
+class Tab:
+    """An output tab: its table, what it shows, how it is worked out, and column formats.
+
+    steps: numbered plain-word steps from the data to this table, shown in the About tab.
+    notes: per column, how it is worked out, shown as a note on its header cell.
+    """
+
+    def __init__(self, df, about="", formats=None, steps=None, notes=None):
         if isinstance(df, pd.Series):
             df = df.to_frame()
         if not isinstance(df, pd.DataFrame):
@@ -31,7 +53,13 @@ class Tab:
         for col, kind in formats.items():
             if kind not in FORMATS:
                 raise ValueError(f"Format {kind!r} for {col!r} is not one of {', '.join(FORMATS)}.")
+        notes = dict(notes or {})
+        for col, note in notes.items():
+            if not isinstance(note, str):
+                raise ValueError(f"The note for {col!r} must be a string.")
         self.df, self.about, self.formats = df, str(about), formats
+        self.steps = texts(steps, "steps")
+        self.notes = {c: n.strip() for c, n in notes.items() if n.strip()}
 
 
 def plain(v):
