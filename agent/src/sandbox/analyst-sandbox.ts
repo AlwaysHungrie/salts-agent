@@ -8,7 +8,7 @@ import { DurableObject } from "cloudflare:workers";
 import type { Env } from "../env";
 import { deploymentSettings } from "../settings";
 import { directory, registry } from "../worker/stores";
-import { type SandboxContainer, SandboxLifecycle } from "./lifecycle";
+import { type SandboxContainer, SandboxLifecycle, logStep } from "./lifecycle";
 import { ProjectService, type RunStaging, type SheetUpdate, type UpdateOutcome } from "./projects";
 import { createSpreadsheet, pushOutputs, readTab, trashSpreadsheet } from "./sheet-writer";
 
@@ -140,12 +140,16 @@ export class AnalystSandbox extends DurableObject<Env> {
    */
   async applySheetUpdate(update: SheetUpdate): Promise<UpdateOutcome> {
     const reg = registry(this.env, this.agentId());
+    const began = Date.now();
     let outcome: UpdateOutcome | undefined;
     for (const force of [false, true]) {
       const got = await reg.googleSheetsToken(force);
       if ("error" in got) return { ok: false, retry: true, error: got.error };
       outcome = await this.projects.applyUpdate(update, got.token);
-      if (outcome.ok || !("unauthorized" in outcome)) return outcome;
+      if (outcome.ok || !("unauthorized" in outcome)) {
+        logStep("sheet-write", Date.now() - began, outcome.ok ? outcome.outcome : "failed");
+        return outcome;
+      }
     }
     return outcome!;
   }

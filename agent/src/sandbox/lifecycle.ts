@@ -87,6 +87,14 @@ const KEY = {
 const SAFETY_MARGIN_MS = 10 * 60 * 1000;
 const MAX_OUTPUT_CHARS = 20_000;
 
+/**
+ * One line per sandbox step with how long it took, for `wrangler tail`: what cold starts,
+ * restores, runs and saves really cost on Cloudflare. No account or file names.
+ */
+export function logStep(step: string, ms: number, detail = ""): void {
+  console.log(`sandbox ${step} ${Math.round(ms)}ms${detail ? ` ${detail}` : ""}`);
+}
+
 /** A path under `/workspace`, or undefined for one that would leave it. */
 export function workspacePath(path: string): string | undefined {
   const parts = path.split("/").filter((p) => p !== "" && p !== ".");
@@ -122,11 +130,13 @@ export class SandboxLifecycle<R> {
     if (ready) return ready;
     const { runMs } = await this.host.limits();
     try {
+      const began = this.host.now();
       const proc = await this.host.container!.exec(argv, {
         cwd: WORKSPACE,
         signal: AbortSignal.timeout(runMs),
       });
       const { exitCode, stdout, stderr } = await proc.output();
+      logStep("exec", this.host.now() - began, `${argv[0]} exit ${exitCode}`);
       return { ok: true, exitCode, stdout: decode(stdout), stderr: decode(stderr) };
     } catch (err) {
       const timedOut = err instanceof Error && err.name === "TimeoutError";
@@ -206,7 +216,9 @@ export class SandboxLifecycle<R> {
 
   /** Stop the container now; its awake time goes to the owner's pool. */
   async stop(): Promise<void> {
+    const startedAt = this.host.kv.get<number>(KEY.startedAt);
     if (this.host.container?.running) await this.host.container.destroy();
+    if (startedAt !== undefined) logStep("stop", this.host.now() - startedAt, "awake");
     await this.closeSession(this.host.now());
   }
 
@@ -259,6 +271,7 @@ export class SandboxLifecycle<R> {
     const used = await this.host.usage.used(owner);
     if (used >= limits.quotaMs) return this.quotaRefusal();
 
+    const booting = this.host.now();
     container.start({
       image: this.host.image,
       instance: limits.instance,
@@ -272,10 +285,12 @@ export class SandboxLifecycle<R> {
     const backup = this.host.kv.get<R>(KEY.backup);
     if (backup === undefined || !this.host.backups) {
       await files.mkdir(WORKSPACE, { recursive: true });
+      logStep("start", this.host.now() - booting, "nothing to restore");
       return undefined;
     }
     try {
       await this.host.backups.restore(backup);
+      logStep("start", this.host.now() - booting, "with restore");
     } catch (err) {
       // A container left running without its files would have them saved over by the next
       // change; stopped, the next call restores again and the saved copy stays as it was.
@@ -302,7 +317,9 @@ export class SandboxLifecycle<R> {
     if (!this.host.backups || !this.host.container?.running) return;
     const previous = this.host.kv.get<R>(KEY.backup);
     await this.host.files?.mkdir(WORKSPACE, { recursive: true });
+    const began = this.host.now();
     const record = await this.host.backups.backup(WORKSPACE);
+    logStep("save", this.host.now() - began);
     this.host.kv.put(KEY.backup, record);
     if (previous !== undefined) await this.host.backups.delete(previous).catch(() => undefined);
   }

@@ -1,5 +1,5 @@
 import { SELF, env } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   type SandboxContainer,
   type SandboxHost,
@@ -20,6 +20,8 @@ import { signedIn } from "./clerk";
 const MIN = 60_000;
 
 type Started = Parameters<SandboxContainer["start"]>[0];
+
+afterEach(() => vi.restoreAllMocks());
 
 function fakeHost(
   opts: { usedMs?: number; quotaMs?: number; idleMs?: number; runMs?: number } = {}
@@ -150,6 +152,25 @@ describe("starting", () => {
     await h.life.stop();
     await h.life.exec("owner@x.com", ["true"]);
     expect(h.restored).toEqual([1]);
+  });
+
+  it("logs how long each step took, for measuring on Cloudflare", async () => {
+    const lines: string[] = [];
+    vi.spyOn(console, "log").mockImplementation((line: string) => void lines.push(line));
+    const h = fakeHost();
+    await h.life.exec("owner@x.com", ["python", "-V"]);
+    await h.life.stop();
+    await h.life.exec("owner@x.com", ["true"]);
+    expect(lines.map((l) => l.replace(/ \d+ms/, " Nms"))).toEqual([
+      "sandbox start Nms nothing to restore",
+      "sandbox exec Nms python exit 0",
+      "sandbox save Nms",
+      "sandbox stop Nms awake",
+      "sandbox start Nms with restore",
+      "sandbox exec Nms true exit 0",
+      "sandbox save Nms",
+    ]);
+    expect(lines.join("\n")).not.toContain("owner@x.com");
   });
 
   it("makes /workspace after a restore, since an empty saved one restores as nothing", async () => {
