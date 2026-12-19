@@ -100,7 +100,13 @@ Anyone who can talk to your agent can read and change your calendar. If your age
 
 Lets your agent analyse your spreadsheets and CSV files and show the results in a Google Sheet in your own Google Drive. Attach a file and ask in your own words, for example "Analyse these sales by region", "Add a profit margin column" or "Make a pivot of sales by month and category". Your agent replies with a link to the sheet.
 
-Each piece of work is a **project**. A project keeps your files and the steps your agent wrote to analyse them, and has its own Google Sheet with a tab for each result. When you ask for a change, your agent updates the steps and runs them again, and the sheet updates. Tabs that didn't change are left as they are. Ask "What projects do you have?" to see them all, with their links.
+Each piece of work is a **project**. A project keeps your files and the steps your agent wrote to analyse them, and has its own Google Sheet. When you ask for a change, your agent updates the steps and runs them again, and the sheet updates. Tabs that didn't change are left as they are. Ask "What projects do you have?" to see them all, with their links. To delete one, ask your agent to delete it by name. Its sheet goes to the trash in your Google Drive, where you can restore it for 30 days.
+
+Each sheet is laid out so you can follow it:
+
+- The **About** tab comes first. It says what each tab shows, when the project last ran, and whether the checks passed.
+- Next comes a **data** tab for each sheet of each file you sent, such as "Orders (data)", with your rows exactly as you sent them.
+- Then come your agent's tables. Their numbers are formulas that point at the data tabs, so you can click any number to see how it was worked out. After each run, your agent checks that every formula shows the value it worked out itself, and the About tab says if any differ.
 
 Your agent works on your files in its own **sandbox**, a private space where it can run calculations on your data.
 

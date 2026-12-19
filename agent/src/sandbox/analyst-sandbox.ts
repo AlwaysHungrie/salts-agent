@@ -10,7 +10,14 @@ import { deploymentSettings } from "../settings";
 import { directory } from "../worker/stores";
 import { type SandboxContainer, SandboxLifecycle } from "./lifecycle";
 import { ProjectService } from "./projects";
-import { createSpreadsheet, pushOutputs, readTab } from "./sheet-writer";
+import {
+  checkFormulas,
+  createSpreadsheet,
+  pushOutputs,
+  readTab,
+  trashSpreadsheet,
+  writeCell,
+} from "./sheet-writer";
 
 /**
  * One agent's Analyst Sandbox, by agent id: a Linux container with Python, started when
@@ -74,8 +81,16 @@ export class AnalystSandbox extends DurableObject<Env> {
         get: <T>(key: string) => kv.get<T>(key),
         put: (key, value) => kv.put(key, value),
         list: <T>(prefix: string) => [...kv.list<T>({ prefix })].map(([, value]) => value),
+        delete: (key) => void kv.delete(key),
       },
-      sheets: { create: createSpreadsheet, push: pushOutputs, read: readTab },
+      sheets: {
+        create: createSpreadsheet,
+        push: pushOutputs,
+        read: readTab,
+        check: checkFormulas,
+        writeCell,
+        trash: trashSpreadsheet,
+      },
       limits: async () => {
         const s = await deploymentSettings(env);
         return {
@@ -109,6 +124,10 @@ export class AnalystSandbox extends DurableObject<Env> {
 
   runProject(owner: string, project: string, token: string) {
     return this.projects.run(owner, project, token);
+  }
+
+  deleteProject(owner: string, project: string, token: string) {
+    return this.projects.delete(owner, project, token);
   }
 
   readOutput(project: string, tab: string, page: number, token: string) {

@@ -1,5 +1,14 @@
 import type { SandboxLifecycle, SandboxRefusal } from "./lifecycle";
-import { type OutputTab, SheetsUnauthorized, sheetUrl } from "./sheet-writer";
+import {
+  type ColumnFormat,
+  type FormulaMismatch,
+  type OutputTab,
+  type TabKind,
+  SheetsUnauthorized,
+  isFormula,
+  quoteTab,
+  sheetUrl,
+} from "./sheet-writer";
 
 /**
  * Google Sheets projects: a folder in the agent's sandbox (`/workspace/<slug>`) holding the
@@ -37,6 +46,13 @@ export interface ProjectSheets {
     offset: number,
     rows: number
   ): Promise<{ header: string[]; rows: string[][]; total: number }>;
+  check(
+    token: string,
+    id: string,
+    tabs: OutputTab[]
+  ): Promise<{ checked: number; mismatches: FormulaMismatch[] }>;
+  writeCell(token: string, id: string, range: string, value: unknown): Promise<void>;
+  trash(token: string, id: string): Promise<void>;
 }
 
 export interface ProjectLimits {
@@ -47,8 +63,72 @@ export interface ProjectLimits {
   previewRows: number;
 }
 
-/** One output tab as a run reports it: its size, and its header and first rows. */
-export type RunTab = { title: string; rows: number; cols: number; preview: string[][] };
+/** One tab as a run reports it: what it is, its size, its header and first rows. */
+export type RunTab = {
+  title: string;
+  kind: TabKind;
+  rows: number;
+  cols: number;
+  formulas: number;
+  preview: string[][];
+};
+
+/** One tab as the runner's manifest describes it. */
+type ManifestTab = {
+  title: string;
+  file: string;
+  rows: number;
+  cols: number;
+  kind: "data" | "output";
+  about: string;
+  formats: (ColumnFormat | null)[];
+  formulas: number;
+};
+
+/** What the About tab says under Checks. */
+export function checksText(checked: number, mismatches: FormulaMismatch[]): string {
+  if (!checked) return "No tab has formulas to check.";
+  if (!mismatches.length) {
+    return `All ${checked.toLocaleString("en-US")} formulas show the same values the pipeline computed. ✓`;
+  }
+  const first = mismatches
+    .slice(0, 5)
+    .map((m) => `${m.tab}!${m.cell} shows ${String(m.got)}, expected ${String(m.expected)}`)
+    .join("; ");
+  return `${mismatches.length} of ${checked} formulas differ from what the pipeline computed: ${first}.`;
+}
+
+/**
+ * The sheet's first tab: what the project is, when it last ran, what each tab shows, and
+ * whether its formulas agree with the pipeline. Returns the tab and its Checks cell.
+ */
+export function aboutTab(
+  name: string,
+  ranAt: number,
+  tabs: { title: string; about: string; rows: number }[],
+  checks: string
+): { tab: OutputTab; checksCell: string } {
+  const when = new Date(ranAt).toISOString().slice(0, 16).replace("T", " ");
+  const cells: unknown[][] = [
+    [name, ""],
+    ["Last run", `${when} UTC`],
+    [
+      "How this works",
+      "Your agent builds every tab from your files with a Python pipeline. To change something, ask the agent: edits made here are replaced on the next run.",
+    ],
+    ["", ""],
+    ["Tab", "What it shows"],
+    ...tabs.map((t) => [t.title, t.about || "—"]),
+    ["", ""],
+    ["Checks", checks],
+  ];
+  return {
+    tab: { title: ABOUT, cells, kind: "about", formats: [null, null] },
+    checksCell: `${quoteTab(ABOUT)}!B${cells.length}`,
+  };
+}
+
+export const ABOUT = "About";
 
 export const RUNNER = "/opt/salts/runner.py";
 
@@ -56,31 +136,18 @@ export const RUNNER = "/opt/salts/runner.py";
 export function starterPipeline(name: string): string {
   return `"""${name.replace(/"""/g, "'''")}: this file is the project's source of truth.
 
-Read the files in data/, build pandas DataFrames, and end with \`outputs\`: each key
-becomes a tab in the project's Google Sheet. As a start, every file is its own tab.
+Every sheet of every file in data/ is already a data tab, "<sheet> (data)". Build summaries
+over them with salts, so each number is a formula the user can click and trace:
+
+    from salts import raw, data, summary, derive, Tab
+    orders = raw("orders.xlsx", "Orders")
+    by_region = summary(orders, by="Region", values={"Sales": ("Sales", "sum")}, total=True)
+    outputs = {"By region": Tab(by_region, about="Sales per region", formats={"Sales": "currency"})}
 """
-from pathlib import Path
-
 import pandas as pd
-
-
-def load(path):
-    suffix = path.suffix.lower()
-    if suffix in (".csv", ".tsv"):
-        return {path.stem: pd.read_csv(path, sep="\\t" if suffix == ".tsv" else ",")}
-    if suffix in (".xlsx", ".xlsm", ".xls"):
-        sheets = pd.read_excel(path, sheet_name=None)
-        if len(sheets) == 1:
-            return {path.stem: next(iter(sheets.values()))}
-        return {f"{path.stem} {name}": df for name, df in sheets.items()}
-    return {}
-
+from salts import raw, data, summary, derive, Tab
 
 outputs = {}
-for path in sorted(Path("data").glob("*")):
-    outputs.update(load(path))
-if not outputs:
-    outputs = {"Start here": pd.DataFrame({"Note": ["Add a file to this project, then run it."]})}
 `;
 }
 
@@ -116,6 +183,7 @@ export class ProjectService<R> {
         get<T>(key: string): T | undefined;
         put(key: string, value: unknown): void;
         list<T>(prefix: string): T[];
+        delete(key: string): void;
       };
       sheets: ProjectSheets;
       limits(): Promise<ProjectLimits>;
@@ -222,6 +290,7 @@ export class ProjectService<R> {
         ok: true;
         sheet_url: string;
         tabs: RunTab[];
+        checks: { checked: number; mismatches: FormulaMismatch[] };
         written: string[];
         removed: string[];
         printed: string;
@@ -247,38 +316,66 @@ export class ProjectService<R> {
     }
     const manifestText = await this.deps.life.readRunOutput(`${found.slug}/manifest.json`);
     if (!manifestText.ok) return manifestText;
-    const manifest = JSON.parse(manifestText.text) as {
-      title: string;
-      file: string;
-      rows: number;
-      cols: number;
-    }[];
+    const manifest = JSON.parse(manifestText.text) as ManifestTab[];
     const tabs: OutputTab[] = [];
     for (const m of manifest) {
       const grid = await this.deps.life.readRunOutput(`${found.slug}/${m.file}`);
       if (!grid.ok) return grid;
-      tabs.push({ title: m.title, cells: JSON.parse(grid.text) as unknown[][] });
+      tabs.push({
+        title: m.title,
+        cells: JSON.parse(grid.text) as unknown[][],
+        kind: m.kind,
+        formats: m.formats,
+      });
     }
+    const formulas = manifest.reduce((n, m) => n + (m.formulas ?? 0), 0);
+    const ranAt = this.deps.now();
+    const about = aboutTab(
+      found.name,
+      ranAt,
+      manifest.map((m) => ({
+        title: m.title,
+        about:
+          m.kind === "data" ? `${m.about} ${(m.rows - 1).toLocaleString("en-US")} rows.` : m.about,
+        rows: m.rows - 1,
+      })),
+      formulas ? "Checking…" : checksText(0, [])
+    );
     try {
-      const pushed = await this.deps.sheets.push(token, found.sheet_id, tabs, found.tabs);
+      const pushed = await this.deps.sheets.push(
+        token,
+        found.sheet_id,
+        [about.tab, ...tabs],
+        found.tabs
+      );
+      const checks = formulas
+        ? await this.deps.sheets.check(token, found.sheet_id, tabs)
+        : { checked: 0, mismatches: [] };
+      if (formulas) {
+        await this.deps.sheets.writeCell(
+          token,
+          found.sheet_id,
+          about.checksCell,
+          checksText(checks.checked, checks.mismatches)
+        );
+      }
       this.deps.kv.put(KEY(found.slug), {
         ...found,
         tabs: pushed.hashes,
-        last_run_at: this.deps.now(),
+        last_run_at: ranAt,
       });
       return {
         ok: true,
         sheet_url: sheetUrl(found.sheet_id),
         tabs: manifest.map((m, i) => ({
           title: m.title,
+          kind: m.kind,
           rows: m.rows - 1,
           cols: m.cols,
-          preview: tabs[i].cells
-            .slice(0, previewRows + 1)
-            .map((row) =>
-              row.map((cell) => (cell === null || cell === undefined ? "" : String(cell)))
-            ),
+          formulas: m.formulas ?? 0,
+          preview: tabs[i].cells.slice(0, previewRows + 1).map((row) => row.map(shown)),
         })),
+        checks,
         written: pushed.written,
         removed: pushed.removed,
         // What the pipeline printed, minus the runner's own summary line.
@@ -287,6 +384,32 @@ export class ProjectService<R> {
     } catch (err) {
       return refusal(err);
     }
+  }
+
+  /**
+   * Delete a project: its sheet to the user's Drive trash first (so a refused token can be
+   * refreshed and tried again with nothing changed), then its folder and record. A folder
+   * left behind would hand its old files to a new project of the same name.
+   */
+  async delete(
+    owner: string,
+    project: string,
+    token: string
+  ): Promise<{ ok: true; name: string; sheet_url: string } | SandboxRefusal | Unauthorized> {
+    const found = this.find(project);
+    if (!found) return noProject(project);
+    try {
+      await this.deps.sheets.trash(token, found.sheet_id);
+    } catch (err) {
+      return refusal(err);
+    }
+    const removed = await this.deps.life.exec(owner, ["rm", "-rf", `/workspace/${found.slug}`]);
+    if (!removed.ok) return removed;
+    if (removed.exitCode !== 0) {
+      return { ok: false, error: `Could not remove the project's files: ${removed.stderr.trim()}` };
+    }
+    this.deps.kv.delete(KEY(found.slug));
+    return { ok: true, name: found.name, sheet_url: sheetUrl(found.sheet_id) };
   }
 
   /** A page of one output tab, read from the project's sheet. */
@@ -311,6 +434,12 @@ export class ProjectService<R> {
       return refusal(err);
     }
   }
+}
+
+/** A cell as the model reads it: a formula shows the value pandas computed for it. */
+function shown(cell: unknown): string {
+  const v = isFormula(cell) ? cell.e : cell;
+  return v === null || v === undefined ? "" : String(v);
 }
 
 function view(p: Project): ProjectView {

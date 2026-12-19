@@ -6,8 +6,12 @@ import type { ToolContext, ToolSpec } from "./capabilities";
  * is only ever written from here; the sandbox has no internet and never sees a token.
  */
 
-export const GOOGLE_SHEETS_INSTRUCTIONS =
-  "You can analyse data for the user as Google Sheets projects. Each project is a folder in your sandbox holding the user's data files and a pandas pipeline, pipeline.py, which is the project's source of truth, and a Google Sheet in the user's Drive that shows its results. When the user shares a spreadsheet or CSV and wants it analysed, cleaned or summarised, or asks for a table, pivot or report from their data: create_project with the shared files, which shows their columns and first rows, then edit_pipeline, which saves pipeline.py, runs it and updates the sheet; then answer with the sheet link and what the results show. Call list_projects only when the user refers to a project from before. pipeline.py runs with the project folder as its working directory, reads its inputs from data/, and must end with outputs = {\"Tab name\": DataFrame, ...}: each output becomes a tab. Write the whole file each time you edit it. Keep the user's raw data as tabs when it helps, and add new tabs for summaries and pivots. A run reports each tab's size and first rows: describe results from that, and use read_output only for rows past them. When a run fails, read the error and edit the pipeline again. Project files live only in the sandbox: learn about them from these tools, not from other tools. The sandbox has pandas, numpy and openpyxl, and no internet. It uses the account's monthly sandbox time, so do not run it without a reason.";
+export const GOOGLE_SHEETS_INSTRUCTIONS = [
+  "You can analyse data for the user as Google Sheets projects. Each project is a folder in your sandbox holding the user's data files and a pandas pipeline, pipeline.py, which is the project's source of truth, and a Google Sheet in the user's Drive that shows its results. When the user shares a spreadsheet or CSV and wants it analysed, cleaned or summarised, or asks for a table, pivot or report from their data: create_project with the shared files, which shows their columns and first rows, then edit_pipeline, which saves pipeline.py, runs it and updates the sheet; then answer with the sheet link and what the results show. Call list_projects only when the user refers to a project from before. Delete a project only when the user asks for that project to be deleted; if it is unclear which one, ask.",
+  'The sheet should read like one an analyst built by hand, so the user can follow and trust it. It always opens on an About tab, then a data tab per sheet of each file, "<sheet> (data)", as uploaded; you cannot remove them. Build every number computed from the data as a formula pointing at a data tab, with the salts module: raw(file, sheet) gives a data tab\'s table; summary(table, by=..., values={"Output": ("column", "sum"|"count"|"mean"|"min"|"max"|"nunique")}, columns=None, total=False) makes a table of SUMIFS-style formulas (columns= makes a pivot with one value); derive(table, "Name", "{Profit} / {Sales}") adds a per-row formula. Formulas can only point at data tab columns: for a computed column (a year, a flag), add it to a table and pass that to data("Name", table), which adds a data tab of its own, then summarise that. Use plain pandas values only for what no formula can show.',
+  'End pipeline.py with outputs = {"Tab name": Tab(table, about="what this tab answers, in plain words", formats={"Sales": "currency", "Margin": "percent"})}. Formats: currency, percent (from fractions such as 0.12, not 12), integer, number, date, text. Use headers a person would write (Returned Orders, not Returned_Orders). Write the whole file each time. pipeline.py runs with the project folder as its working directory and reads data/.',
+  "A run reports each tab's size and first rows, and checks that every formula shows the value pandas computed: describe results from that, and use read_output only for rows past them. If a check fails or a run fails, fix the pipeline and edit it again. The sandbox has pandas, numpy and openpyxl, and no internet. Project files live only in the sandbox: learn about them from these tools, not from other tools. It uses the account's monthly sandbox time, so do not run it without a reason.",
+].join("\n\n");
 
 const str = (v: unknown) => (typeof v === "string" ? v.trim() : "");
 
@@ -74,7 +78,8 @@ async function runAndReport(ctx: ToolContext, project: string): Promise<string> 
   if (!result.ok) return refused(result);
   const lines = [`Ran. Sheet: ${result.sheet_url}`];
   for (const t of result.tabs) {
-    lines.push(`\n## ${t.title}: ${t.rows} rows × ${t.cols} columns`);
+    const formulas = t.formulas ? `, ${t.formulas} formulas (values shown)` : "";
+    lines.push(`\n## ${t.title}: ${t.rows} rows × ${t.cols} columns${formulas}`);
     lines.push(...t.preview.map((row) => row.join("\t")));
     if (t.rows > t.preview.length - 1) lines.push(`… ${t.rows - (t.preview.length - 1)} more rows`);
   }
@@ -83,6 +88,17 @@ async function runAndReport(ctx: ToolContext, project: string): Promise<string> 
     result.written.length ? `Updated tabs: ${result.written.join(", ")}.` : "No tab changed."
   );
   if (result.removed.length) lines.push(`Removed tabs: ${result.removed.join(", ")}.`);
+  const { checked, mismatches } = result.checks;
+  if (mismatches.length) {
+    lines.push(
+      `Checks: ${mismatches.length} of ${checked} formulas differ from pandas — fix the pipeline so they agree:`,
+      ...mismatches
+        .slice(0, 10)
+        .map((m) => `- ${m.tab}!${m.cell}: sheet shows ${m.got}, pandas computed ${m.expected}`)
+    );
+  } else if (checked) {
+    lines.push(`Checks: all ${checked} formulas show the values pandas computed.`);
+  }
   if (result.printed) lines.push(`Printed:\n${result.printed.slice(-4000)}`);
   return lines.join("\n");
 }
@@ -193,6 +209,25 @@ export const GOOGLE_SHEETS_TOOLS: ToolSpec[] = [
     },
     async run(args, ctx) {
       return await runAndReport(ctx, str(args.project));
+    },
+  },
+  {
+    name: "delete_project",
+    description:
+      "Delete a project the user asked you by name to delete: its Google Sheet goes to the user's Drive trash, where they can restore it for 30 days, and its files and pipeline are removed from your sandbox for good.",
+    parameters: {
+      type: "object",
+      properties: { project: PROJECT },
+      required: ["project"],
+    },
+    async run(args, ctx) {
+      const who = await owner(ctx);
+      const result = await withToken(
+        ctx,
+        async (token) => await ctx.sandbox().deleteProject(who, str(args.project), token)
+      );
+      if (!result.ok) return refused(result);
+      return `Deleted the project "${result.name}". Its sheet is in the user's Google Drive trash for 30 days: ${result.sheet_url}`;
     },
   },
   {

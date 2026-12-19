@@ -583,15 +583,32 @@ agent only knows projects from the sandbox Durable Object's own records (`projec
 never from Drive. Tools: `create_project` (folder, a starter pipeline that loads every file
 in `data/` into a tab, the sheet, then any chat files named in `files`), `list_projects`,
 `add_project_file` (a workbook or CSV shared in the chat), `edit_pipeline` (saves
-`pipeline.py` and runs it), `run_project` (runs it unchanged) and `read_output`. The common
+`pipeline.py` and runs it), `run_project` (runs it unchanged), `delete_project` (the sheet
+to the user's Drive trash first, then the folder and record, so a refused token changes
+nothing; a folder left behind would hand old files to a new project of the same name) and
+`read_output`. The common
 ask, analysing a shared file, takes two tool rounds: `create_project`, then `edit_pipeline`,
 so it fits in `max_tool_rounds`. A run runs `/opt/salts/runner.py` (baked into the image), which executes
 `pipeline.py` and writes each entry of its `outputs = {"Tab": DataFrame}` as a JSON grid to
 `/tmp/salts-out/<slug>/` (outside the saved workspace), refusing past
 `sandbox_max_output_cells`. The Durable Object reads the grids back and pushes them to the
 sheet with the user's token (`sheet-writer.ts`): only tabs whose data hash changed are
-rewritten, in four calls whatever their number; tabs no output names are dropped; text
-starting with `=` is written as text, never as a formula. The token is passed in per call
+rewritten and formatted (header row, column number formats, fitted widths), in at most five
+calls whatever their number; tabs no output names are dropped; text starting with `=` is
+written as text, never as a formula.
+
+The sheet reads like one built by hand. An About tab comes first (what each tab shows,
+last run, checks). Next, a `<sheet> (data)` tab for every sheet of every file in `data/`,
+written by the runner whatever the pipeline does. Then the pipeline's outputs. Pipelines
+build them with `sandbox/salts.py` (on the image at `/opt/salts`): `raw()` gives a data
+tab's table, `summary()` makes tables of SUMIFS/COUNTIFS/AVERAGEIFS/COUNTUNIQUEIFS formulas
+over a data tab (or a pivot with `columns=`), `derive()` adds per-row formulas, `data()`
+adds a data tab of the pipeline's own for computed columns, and `Tab(df, about, formats)`
+names what a tab answers and its column formats. Each formula cell travels as
+`{f, e}`: the formula and the value pandas computed. The Worker writes a formula only from
+such a cell, and only if it calls functions on an allowlist (no `IMPORT*`, `IMAGE` or
+anything that reaches out). After a push it reads every formula back and compares it with
+`e`, writing the result to the About tab and the run report. The token is passed in per call
 from the registry and never stored with the sandbox or sent into the container, which has
 no internet. A run's report gives the model each tab's header and first
 `sandbox_preview_rows` rows, so it can describe results without another call;

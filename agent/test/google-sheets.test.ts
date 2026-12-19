@@ -95,7 +95,7 @@ async function connected() {
 }
 
 describe("the capability", () => {
-  it("offers the six project tools and their instructions only while switched on", () => {
+  it("offers the project tools and their instructions only while switched on", () => {
     const sheets = CAPABILITY_BY_ID.get("google_sheets")!;
     expect(sheets.flag).toBe("cap_google_sheets");
     expect(sheets.preview).toBeUndefined();
@@ -105,6 +105,7 @@ describe("the capability", () => {
       "add_project_file",
       "edit_pipeline",
       "run_project",
+      "delete_project",
       "read_output",
     ];
     expect(sheets.tools).toEqual(tools);

@@ -447,6 +447,7 @@ export const CAPABILITIES: Capability[] = [
       "add_project_file",
       "edit_pipeline",
       "run_project",
+      "delete_project",
       "read_output",
     ],
     fields: [],
