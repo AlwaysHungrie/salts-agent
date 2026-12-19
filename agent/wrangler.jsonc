@@ -31,6 +31,12 @@
     { "binding": "FILES", "bucket_name": "salt-agent-files" },
     { "binding": "SANDBOX_WORKSPACES", "bucket_name": "salt-agent-sandbox" }
   ],
+  // Sheet writes from finished runs: a run's tool call returns at once, this Worker writes
+  // the sheet, and a failed write is retried.
+  "queues": {
+    "producers": [{ "binding": "SHEET_UPDATES", "queue": "salt-agent-sheet-updates" }],
+    "consumers": [{ "queue": "salt-agent-sheet-updates", "max_batch_size": 1, "max_retries": 5 }]
+  },
   // The Analyst Sandbox: one container per agent, started on demand and stopped when idle.
   "containers": [
     {
@@ -86,6 +92,12 @@
         { "binding": "FILES", "bucket_name": "salt-agent-files-staging" },
         { "binding": "SANDBOX_WORKSPACES", "bucket_name": "salt-agent-sandbox-staging" }
       ],
+      "queues": {
+        "producers": [{ "binding": "SHEET_UPDATES", "queue": "salt-agent-sheet-updates-staging" }],
+        "consumers": [
+          { "queue": "salt-agent-sheet-updates-staging", "max_batch_size": 1, "max_retries": 5 }
+        ]
+      },
       "containers": [
         {
           "class_name": "AnalystSandbox",

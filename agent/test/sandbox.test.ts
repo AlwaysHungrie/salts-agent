@@ -32,6 +32,7 @@ function fakeHost(
   const saved: number[] = [];
   const deleted: number[] = [];
   const restored: number[] = [];
+  const dirs: string[] = [];
   const kv = new Map<string, unknown>();
   const pool = new Map<string, number>([["owner@x.com", opts.usedMs ?? 0]]);
   let alarm: number | undefined;
@@ -67,7 +68,7 @@ function fakeHost(
     container,
     image: "sandbox-image",
     files: {
-      mkdir: async () => undefined,
+      mkdir: async (dir) => void dirs.push(`${dir} after ${restored.length} restores`),
       writeFile: async (path, content) => void files.set(path, String(content)),
       readFile: async (path) => new Response(files.get(path) ?? ""),
     },
@@ -111,6 +112,7 @@ function fakeHost(
     saved,
     deleted,
     restored,
+    dirs,
     pool,
     kv,
     alarm: () => alarm,
@@ -148,6 +150,14 @@ describe("starting", () => {
     await h.life.stop();
     await h.life.exec("owner@x.com", ["true"]);
     expect(h.restored).toEqual([1]);
+  });
+
+  it("makes /workspace after a restore, since an empty saved one restores as nothing", async () => {
+    const h = fakeHost();
+    await h.life.exec("owner@x.com", ["true"]);
+    await h.life.stop();
+    await h.life.exec("owner@x.com", ["true"]);
+    expect(h.dirs).toContain("/workspace after 1 restores");
   });
 
   it("stops, keeping the saved workspace, when the restore fails", async () => {

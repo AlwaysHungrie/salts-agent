@@ -1,3 +1,4 @@
+import { type SheetUpdateMessage, handleSheetUpdates } from "./sandbox/sheet-updates";
 import { routeAgentRequest } from "agents";
 import { api, asJsonRequest, isApiPath } from "./api";
 import type { Env } from "./env";
@@ -243,5 +244,9 @@ export default {
 
     if (url.pathname === "/") return json(ROUTE_INDEX);
     return jsonError("not found", 404);
+  },
+
+  async queue(batch: MessageBatch<SheetUpdateMessage>, env: Env): Promise<void> {
+    await handleSheetUpdates(batch, env);
   },
 };

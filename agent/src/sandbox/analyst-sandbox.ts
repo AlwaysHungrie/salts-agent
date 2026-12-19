@@ -7,17 +7,10 @@ import {
 import { DurableObject } from "cloudflare:workers";
 import type { Env } from "../env";
 import { deploymentSettings } from "../settings";
-import { directory } from "../worker/stores";
+import { directory, registry } from "../worker/stores";
 import { type SandboxContainer, SandboxLifecycle } from "./lifecycle";
-import { ProjectService } from "./projects";
-import {
-  checkFormulas,
-  createSpreadsheet,
-  pushOutputs,
-  readTab,
-  trashSpreadsheet,
-  writeCell,
-} from "./sheet-writer";
+import { ProjectService, type RunStaging, type SheetUpdate, type UpdateOutcome } from "./projects";
+import { createSpreadsheet, pushOutputs, readTab, trashSpreadsheet } from "./sheet-writer";
 
 /**
  * One agent's Analyst Sandbox, by agent id: a Linux container with Python, started when
@@ -87,10 +80,15 @@ export class AnalystSandbox extends DurableObject<Env> {
         create: createSpreadsheet,
         push: pushOutputs,
         read: readTab,
-        check: checkFormulas,
-        writeCell,
         trash: trashSpreadsheet,
       },
+      staging: this.staging(),
+      updates: {
+        send: async (update) => {
+          await env.SHEET_UPDATES.send({ agent: this.agentId(), ...update });
+        },
+      },
+      newId: () => crypto.randomUUID(),
       limits: async () => {
         const s = await deploymentSettings(env);
         return {
@@ -104,7 +102,53 @@ export class AnalystSandbox extends DurableObject<Env> {
     });
   }
 
+  /** The agent this sandbox belongs to: the name it was found by (`sandbox(env, agentId)`). */
+  private agentId(): string {
+    const name = this.ctx.id.name;
+    if (!name) throw new Error("This sandbox was not reached by its agent's id.");
+    return name;
+  }
+
+  /** Runs waiting for the sheet queue, in R2 under this agent's own prefix. */
+  private staging(): RunStaging {
+    const bucket = this.env.SANDBOX_WORKSPACES;
+    const prefix = () => `sheet-runs/${this.agentId()}/`;
+    return {
+      put: async (key, body) => void (await bucket.put(prefix() + key, body)),
+      get: async (key) => (await bucket.get(prefix() + key))?.text(),
+      delete: async (keys) => {
+        if (keys.length) await bucket.delete(keys.map((k) => prefix() + k));
+      },
+      list: async (start) => {
+        const keys: string[] = [];
+        let cursor: string | undefined;
+        do {
+          const page = await bucket.list({ prefix: prefix() + start, cursor });
+          keys.push(...page.objects.map((o) => o.key.slice(prefix().length)));
+          cursor = page.truncated ? page.cursor : undefined;
+        } while (cursor);
+        return keys;
+      },
+    };
+  }
+
   /* ---- Google Sheets projects: `token` is the user's Google token, never stored here ---- */
+
+  /**
+   * Write a queued run to its sheet, with the user's token from the registry; once more with
+   * a refreshed token if Google refused it.
+   */
+  async applySheetUpdate(update: SheetUpdate): Promise<UpdateOutcome> {
+    const reg = registry(this.env, this.agentId());
+    let outcome: UpdateOutcome | undefined;
+    for (const force of [false, true]) {
+      const got = await reg.googleSheetsToken(force);
+      if ("error" in got) return { ok: false, retry: true, error: got.error };
+      outcome = await this.projects.applyUpdate(update, got.token);
+      if (outcome.ok || !("unauthorized" in outcome)) return outcome;
+    }
+    return outcome!;
+  }
 
   listProjects() {
     return this.projects.list();
@@ -122,8 +166,8 @@ export class AnalystSandbox extends DurableObject<Env> {
     return this.projects.editPipeline(owner, project, code);
   }
 
-  runProject(owner: string, project: string, token: string) {
-    return this.projects.run(owner, project, token);
+  runProject(owner: string, project: string) {
+    return this.projects.run(owner, project);
   }
 
   deleteProject(owner: string, project: string, token: string) {
@@ -161,6 +205,8 @@ export class AnalystSandbox extends DurableObject<Env> {
   /** Stop, drop the saved workspace and every record: the agent is being deleted. */
   async wipe() {
     await this.life.wipe();
+    const staged = this.staging();
+    await staged.delete(await staged.list(""));
     await this.ctx.storage.deleteAll();
   }
 }

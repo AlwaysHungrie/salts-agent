@@ -591,25 +591,27 @@ ask, analysing a shared file, takes two tool rounds: `create_project`, then `edi
 so it fits in `max_tool_rounds`. A run runs `/opt/salts/runner.py` (baked into the image), which executes
 `pipeline.py` and writes each entry of its `outputs = {"Tab": DataFrame}` as a JSON grid to
 `/tmp/salts-out/<slug>/` (outside the saved workspace), refusing past
-`sandbox_max_output_cells`. The Durable Object reads the grids back and pushes them to the
-sheet with the user's token (`sheet-writer.ts`): only tabs whose data hash changed are
-rewritten and formatted (header row, column number formats, fitted widths), in at most five
-calls whatever their number; tabs no output names are dropped; text starting with `=` is
-written as text, never as a formula.
+`sandbox_max_output_cells`. The Durable Object reads the grids back, adds the About tab,
+stores the run in R2 (`SANDBOX_WORKSPACES`, `sheet-runs/<agent>/<slug>/<run>.json`) and puts
+`{agent, project, run}` on the `SHEET_UPDATES` queue, then answers: the tool call never
+waits on Google. The queue handler (`sandbox/sheet-updates.ts`) has the agent's sandbox
+write the run with the user's token from the registry (refreshed once if Google refuses
+it) via `sheet-writer.ts`: only tabs whose data hash changed are rewritten and formatted
+(header row, column number formats, fitted widths), in at most five calls whatever their
+number; tabs no output names are dropped; text starting with `=` is written as text, never
+as a formula. A run a newer one replaced is skipped, one project's writes never overlap
+(a second is retried), and a failed write is retried by the queue (`max_retries` 5). The
+project records where its sheet stands (updating, up to date, or the last failure), which
+`list_projects` and `read_output` tell the model. Each environment needs its queue:
+`wrangler queues create salt-agent-sheet-updates` (and `-staging`).
 
 The sheet reads like one built by hand. An About tab comes first (what each tab shows,
-last run, checks). Next, a `<sheet> (data)` tab for every sheet of every file in `data/`,
-written by the runner whatever the pipeline does. Then the pipeline's outputs. Pipelines
-build them with `sandbox/salts.py` (on the image at `/opt/salts`): `raw()` gives a data
-tab's table, `summary()` makes tables of SUMIFS/COUNTIFS/AVERAGEIFS/COUNTUNIQUEIFS formulas
-over a data tab (or a pivot with `columns=`), `derive()` adds per-row formulas, `data()`
-adds a data tab of the pipeline's own for computed columns, and `Tab(df, about, formats)`
-names what a tab answers and its column formats. Each formula cell travels as
-`{f, e}`: the formula and the value pandas computed. The Worker writes a formula only from
-such a cell, and only if it calls functions on an allowlist (no `IMPORT*`, `IMAGE` or
-anything that reaches out). After a push it reads every formula back and compares it with
-`e`, writing the result to the About tab and the run report. The token is passed in per call
-from the registry and never stored with the sandbox or sent into the container, which has
+last run). Next, a `<sheet> (data)` tab for every sheet of every file in `data/`, written
+by the runner whatever the pipeline does. Then the pipeline's outputs, computed in pandas
+and written as values. `sandbox/salts.py` (on the image at `/opt/salts`) gives pipelines
+`raw()` (a data tab's table) and `Tab(df, about, formats)`, which names what a tab answers
+and its column formats. The token never goes with the sandbox's files or into the
+container, which has
 no internet. A run's report gives the model each tab's header and first
 `sandbox_preview_rows` rows, so it can describe results without another call;
 `read_output` reads a page (`sandbox_output_page_rows`) of a tab from the sheet for rows past

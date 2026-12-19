@@ -1,4 +1,5 @@
 import type { ToolContext, ToolSpec } from "./capabilities";
+import type { SheetState } from "./sandbox/projects";
 
 /**
  * The Google Sheets capability's tools: projects whose truth is a pandas pipeline in the
@@ -7,10 +8,9 @@ import type { ToolContext, ToolSpec } from "./capabilities";
  */
 
 export const GOOGLE_SHEETS_INSTRUCTIONS = [
-  "You can analyse data for the user as Google Sheets projects. Each project is a folder in your sandbox holding the user's data files and a pandas pipeline, pipeline.py, which is the project's source of truth, and a Google Sheet in the user's Drive that shows its results. When the user shares a spreadsheet or CSV and wants it analysed, cleaned or summarised, or asks for a table, pivot or report from their data: create_project with the shared files, which shows their columns and first rows, then edit_pipeline, which saves pipeline.py, runs it and updates the sheet; then answer with the sheet link and what the results show. Call list_projects only when the user refers to a project from before. Delete a project only when the user asks for that project to be deleted; if it is unclear which one, ask.",
-  'The sheet should read like one an analyst built by hand, so the user can follow and trust it. It always opens on an About tab, then a data tab per sheet of each file, "<sheet> (data)", as uploaded; you cannot remove them. Build every number computed from the data as a formula pointing at a data tab, with the salts module: raw(file, sheet) gives a data tab\'s table; summary(table, by=..., values={"Output": ("column", "sum"|"count"|"mean"|"min"|"max"|"nunique")}, columns=None, total=False) makes a table of SUMIFS-style formulas (columns= makes a pivot with one value); derive(table, "Name", "{Profit} / {Sales}") adds a per-row formula. Formulas can only point at data tab columns: for a computed column (a year, a flag), add it to a table and pass that to data("Name", table), which adds a data tab of its own, then summarise that. Use plain pandas values only for what no formula can show.',
-  'End pipeline.py with outputs = {"Tab name": Tab(table, about="what this tab answers, in plain words", formats={"Sales": "currency", "Margin": "percent"})}. Formats: currency, percent (from fractions such as 0.12, not 12), integer, number, date, text. Use headers a person would write (Returned Orders, not Returned_Orders). Write the whole file each time. pipeline.py runs with the project folder as its working directory and reads data/.',
-  "A run reports each tab's size and first rows, and checks that every formula shows the value pandas computed: describe results from that, and use read_output only for rows past them. If a check fails or a run fails, fix the pipeline and edit it again. The sandbox has pandas, numpy and openpyxl, and no internet. Project files live only in the sandbox: learn about them from these tools, not from other tools. It uses the account's monthly sandbox time, so do not run it without a reason.",
+  "You can analyse data for the user as Google Sheets projects. Each project is a folder in your sandbox holding the user's data files and a pandas pipeline, pipeline.py, which is the project's source of truth, and a Google Sheet in the user's Drive that shows its results. When the user shares a spreadsheet or CSV and wants it analysed, cleaned or summarised, or asks for a table, pivot or report from their data: create_project with the shared files, which shows their columns and first rows, then edit_pipeline, which saves pipeline.py and runs it; then answer with the sheet link and what the results show. Call list_projects only when the user refers to a project from before. Delete a project only when the user asks for that project to be deleted; if it is unclear which one, ask.",
+  'The sheet always opens on an About tab, then a data tab per sheet of each file, "<sheet> (data)", as uploaded; you cannot remove them. Compute your tables in pandas. raw(file, sheet) from the salts module gives a data tab\'s table. End pipeline.py with outputs = {"Tab name": Tab(table, about="what this tab answers, in plain words", formats={"Sales": "currency", "Margin": "percent"})}. Formats: currency, percent (from fractions such as 0.12, not 12), integer, number, date, text. Use headers a person would write (Returned Orders, not Returned_Orders). Write the whole file each time. pipeline.py runs with the project folder as its working directory and reads data/.',
+  "A run reports each tab's size and first rows: describe results from that, and use read_output only for rows past them. The sheet is written after the run reports, and big tabs take up to a minute to appear: give the user the link and say so. If a run fails, fix the pipeline and edit it again. The sandbox has pandas, numpy and openpyxl, and no internet. Project files live only in the sandbox: learn about them from these tools, not from other tools. It uses the account's monthly sandbox time, so do not run it without a reason.",
 ].join("\n\n");
 
 const str = (v: unknown) => (typeof v === "string" ? v.trim() : "");
@@ -70,37 +70,24 @@ async function addSharedFile(ctx: ToolContext, project: string, wanted: string):
 
 /** Run a project and report it as the model reads it: each tab's size and first rows. */
 async function runAndReport(ctx: ToolContext, project: string): Promise<string> {
-  const who = await owner(ctx);
-  const result = await withToken(
-    ctx,
-    async (token) => await ctx.sandbox().runProject(who, project, token)
-  );
+  const result = await ctx.sandbox().runProject(await owner(ctx), project);
   if (!result.ok) return refused(result);
-  const lines = [`Ran. Sheet: ${result.sheet_url}`];
+  const lines = [`Ran. The sheet is updating: ${result.sheet_url}`];
   for (const t of result.tabs) {
-    const formulas = t.formulas ? `, ${t.formulas} formulas (values shown)` : "";
-    lines.push(`\n## ${t.title}: ${t.rows} rows × ${t.cols} columns${formulas}`);
+    lines.push(`\n## ${t.title}: ${t.rows} rows × ${t.cols} columns`);
     lines.push(...t.preview.map((row) => row.join("\t")));
     if (t.rows > t.preview.length - 1) lines.push(`… ${t.rows - (t.preview.length - 1)} more rows`);
   }
-  lines.push(
-    "",
-    result.written.length ? `Updated tabs: ${result.written.join(", ")}.` : "No tab changed."
-  );
-  if (result.removed.length) lines.push(`Removed tabs: ${result.removed.join(", ")}.`);
-  const { checked, mismatches } = result.checks;
-  if (mismatches.length) {
-    lines.push(
-      `Checks: ${mismatches.length} of ${checked} formulas differ from pandas — fix the pipeline so they agree:`,
-      ...mismatches
-        .slice(0, 10)
-        .map((m) => `- ${m.tab}!${m.cell}: sheet shows ${m.got}, pandas computed ${m.expected}`)
-    );
-  } else if (checked) {
-    lines.push(`Checks: all ${checked} formulas show the values pandas computed.`);
-  }
-  if (result.printed) lines.push(`Printed:\n${result.printed.slice(-4000)}`);
+  if (result.printed) lines.push(`\nPrinted:\n${result.printed.slice(-4000)}`);
   return lines.join("\n");
+}
+
+/** Where a project's sheet stands, as list_projects and read_output say it. */
+function sheetState(sheet: SheetState | undefined): string {
+  if (!sheet) return "not written yet";
+  if (sheet.state === "done") return "up to date";
+  if (sheet.state === "updating") return "updating from the latest run";
+  return `the last write failed and is being retried: ${sheet.error ?? "unknown error"}`;
 }
 
 const PROJECT = {
@@ -155,7 +142,7 @@ export const GOOGLE_SHEETS_TOOLS: ToolSpec[] = [
         .map((p) => {
           const ran = p.last_run_at ? new Date(p.last_run_at).toISOString() : "never";
           const tabs = p.tab_names.length ? p.tab_names.join(", ") : "none yet";
-          return `- ${p.name} | sheet: ${p.sheet_url} | tabs: ${tabs} | last run: ${ran}`;
+          return `- ${p.name} | sheet: ${p.sheet_url} (${sheetState(p.sheet)}) | tabs: ${tabs} | last run: ${ran}`;
         })
         .join("\n");
     },
@@ -182,7 +169,7 @@ export const GOOGLE_SHEETS_TOOLS: ToolSpec[] = [
   {
     name: "edit_pipeline",
     description:
-      "Replace a project's pipeline.py with the whole new file, run it, and push its outputs to the project's Google Sheet. It runs with the project folder as its working directory, reads data/, and must end with outputs = {\"Tab name\": DataFrame, ...}. Returns each tab's size and first rows, and anything printed, or the error.",
+      "Replace a project's pipeline.py with the whole new file and run it; its outputs are then written to the project's Google Sheet. It runs with the project folder as its working directory, reads data/, and ends with outputs = {\"Tab name\": Tab(table, about=..., formats=...)}. Returns each tab's size and first rows, and anything printed, or the error.",
     parameters: {
       type: "object",
       properties: {
@@ -201,7 +188,7 @@ export const GOOGLE_SHEETS_TOOLS: ToolSpec[] = [
   {
     name: "run_project",
     description:
-      "Run a project's pipeline.py again without changing it, as after adding a file, and push its outputs to the project's Google Sheet; unchanged tabs are left as they are. Returns each tab's size and first rows, and anything printed, or the error.",
+      "Run a project's pipeline.py again without changing it, as after adding a file. Its outputs are then written to the project's Google Sheet; unchanged tabs are left as they are. Returns each tab's size and first rows, and anything printed, or the error.",
     parameters: {
       type: "object",
       properties: { project: PROJECT },
@@ -253,7 +240,12 @@ export const GOOGLE_SHEETS_TOOLS: ToolSpec[] = [
       if (!result.ok) return refused(result);
       if (!result.rows.length) return `${str(args.tab)} has no rows on page ${page}.`;
       const to = result.from + result.rows.length - 1;
+      const pending =
+        result.sheet && result.sheet.state !== "done"
+          ? [`Note: the sheet is ${sheetState(result.sheet)}, so these rows may be from before.`]
+          : [];
       return [
+        ...pending,
         `Rows ${result.from}–${to} of ${result.total}:`,
         result.header.join("\t"),
         ...result.rows.map((r) => r.join("\t")),

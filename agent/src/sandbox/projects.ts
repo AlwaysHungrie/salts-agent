@@ -1,12 +1,9 @@
 import type { SandboxLifecycle, SandboxRefusal } from "./lifecycle";
 import {
   type ColumnFormat,
-  type FormulaMismatch,
   type OutputTab,
   type TabKind,
   SheetsUnauthorized,
-  isFormula,
-  quoteTab,
   sheetUrl,
 } from "./sheet-writer";
 
@@ -24,9 +21,30 @@ export type Project = {
   last_run_at: number;
   /** Each tab's data hash at the last push, so an unchanged tab is not rewritten. */
   tabs: Record<string, string>;
+  /** The newest run: the one the sheet should end up showing. */
+  latest_run?: string;
+  /** Where the sheet stands against the newest run. */
+  sheet?: SheetState;
+};
+
+/** The sheet is being written from a run, shows it, or the last write failed (and retries). */
+export type SheetState = {
+  run: string;
+  state: "updating" | "done" | "failed";
+  at: number;
+  error?: string;
 };
 
 export type ProjectView = Omit<Project, "tabs"> & { sheet_url: string; tab_names: string[] };
+
+/** A queued sheet write: which project, from which run. The agent is the sandbox's own. */
+export type SheetUpdate = { project: string; run: string };
+
+/** What applying a queued write came to: written, skipped as stale, or to be tried again. */
+export type UpdateOutcome =
+  | { ok: true; outcome: "written" | "skipped" }
+  | { ok: false; retry: true; error: string }
+  | Unauthorized;
 
 /** Google refused the token; the caller refreshes it and tries once more. */
 export type Unauthorized = { ok: false; unauthorized: true; error: string };
@@ -46,13 +64,15 @@ export interface ProjectSheets {
     offset: number,
     rows: number
   ): Promise<{ header: string[]; rows: string[][]; total: number }>;
-  check(
-    token: string,
-    id: string,
-    tabs: OutputTab[]
-  ): Promise<{ checked: number; mismatches: FormulaMismatch[] }>;
-  writeCell(token: string, id: string, range: string, value: unknown): Promise<void>;
   trash(token: string, id: string): Promise<void>;
+}
+
+/** Where a run's tabs wait for the queue: keys are `<slug>/<run>.json`. */
+export interface RunStaging {
+  put(key: string, body: string): Promise<void>;
+  get(key: string): Promise<string | undefined>;
+  delete(keys: string[]): Promise<void>;
+  list(prefix: string): Promise<string[]>;
 }
 
 export interface ProjectLimits {
@@ -69,7 +89,6 @@ export type RunTab = {
   kind: TabKind;
   rows: number;
   cols: number;
-  formulas: number;
   preview: string[][];
 };
 
@@ -82,32 +101,14 @@ type ManifestTab = {
   kind: "data" | "output";
   about: string;
   formats: (ColumnFormat | null)[];
-  formulas: number;
 };
 
-/** What the About tab says under Checks. */
-export function checksText(checked: number, mismatches: FormulaMismatch[]): string {
-  if (!checked) return "No tab has formulas to check.";
-  if (!mismatches.length) {
-    return `All ${checked.toLocaleString("en-US")} formulas show the same values the pipeline computed. ✓`;
-  }
-  const first = mismatches
-    .slice(0, 5)
-    .map((m) => `${m.tab}!${m.cell} shows ${String(m.got)}, expected ${String(m.expected)}`)
-    .join("; ");
-  return `${mismatches.length} of ${checked} formulas differ from what the pipeline computed: ${first}.`;
-}
-
-/**
- * The sheet's first tab: what the project is, when it last ran, what each tab shows, and
- * whether its formulas agree with the pipeline. Returns the tab and its Checks cell.
- */
+/** The sheet's first tab: what the project is, when it last ran, and what each tab shows. */
 export function aboutTab(
   name: string,
   ranAt: number,
-  tabs: { title: string; about: string; rows: number }[],
-  checks: string
-): { tab: OutputTab; checksCell: string } {
+  tabs: { title: string; about: string }[]
+): OutputTab {
   const when = new Date(ranAt).toISOString().slice(0, 16).replace("T", " ");
   const cells: unknown[][] = [
     [name, ""],
@@ -119,13 +120,8 @@ export function aboutTab(
     ["", ""],
     ["Tab", "What it shows"],
     ...tabs.map((t) => [t.title, t.about || "—"]),
-    ["", ""],
-    ["Checks", checks],
   ];
-  return {
-    tab: { title: ABOUT, cells, kind: "about", formats: [null, null] },
-    checksCell: `${quoteTab(ABOUT)}!B${cells.length}`,
-  };
+  return { title: ABOUT, cells, kind: "about", formats: [null, null] };
 }
 
 export const ABOUT = "About";
@@ -136,16 +132,16 @@ export const RUNNER = "/opt/salts/runner.py";
 export function starterPipeline(name: string): string {
   return `"""${name.replace(/"""/g, "'''")}: this file is the project's source of truth.
 
-Every sheet of every file in data/ is already a data tab, "<sheet> (data)". Build summaries
-over them with salts, so each number is a formula the user can click and trace:
+Every sheet of every file in data/ is already a data tab, "<sheet> (data)". Compute tables
+in pandas and end with outputs, one tab each:
 
-    from salts import raw, data, summary, derive, Tab
+    from salts import raw, Tab
     orders = raw("orders.xlsx", "Orders")
-    by_region = summary(orders, by="Region", values={"Sales": ("Sales", "sum")}, total=True)
+    by_region = orders.groupby("Region", as_index=False)["Sales"].sum()
     outputs = {"By region": Tab(by_region, about="Sales per region", formats={"Sales": "currency"})}
 """
 import pandas as pd
-from salts import raw, data, summary, derive, Tab
+from salts import raw, Tab
 
 outputs = {}
 `;
@@ -186,8 +182,11 @@ export class ProjectService<R> {
         delete(key: string): void;
       };
       sheets: ProjectSheets;
+      staging: RunStaging;
+      updates: { send(update: SheetUpdate): Promise<void> };
       limits(): Promise<ProjectLimits>;
       now(): number;
+      newId(): string;
     }
   ) {}
 
@@ -280,33 +279,16 @@ export class ProjectService<R> {
     return await this.deps.life.writeFile(owner, `${found.slug}/pipeline.py`, code);
   }
 
-  /** Run the pipeline in the sandbox and push its outputs to the project's sheet. */
-  async run(
+  /** Run a project's pipeline and read back everything it wrote, while the sandbox is up. */
+  private async readRun(
     owner: string,
-    project: string,
-    token: string
+    slug: string,
+    maxOutputCells: number
   ): Promise<
-    | {
-        ok: true;
-        sheet_url: string;
-        tabs: RunTab[];
-        checks: { checked: number; mismatches: FormulaMismatch[] };
-        written: string[];
-        removed: string[];
-        printed: string;
-      }
+    | { ok: true; ran: { stdout: string }; manifest: ManifestTab[]; tabs: OutputTab[] }
     | SandboxRefusal
-    | Unauthorized
   > {
-    const found = this.find(project);
-    if (!found) return noProject(project);
-    const { maxOutputCells, previewRows } = await this.deps.limits();
-    const ran = await this.deps.life.exec(owner, [
-      "python",
-      RUNNER,
-      found.slug,
-      String(maxOutputCells),
-    ]);
+    const ran = await this.deps.life.exec(owner, ["python", RUNNER, slug, String(maxOutputCells)]);
     if (!ran.ok) return ran;
     if (ran.exitCode !== 0) {
       return {
@@ -314,12 +296,12 @@ export class ProjectService<R> {
         error: `The pipeline failed (exit ${ran.exitCode}):\n${(ran.stderr || ran.stdout).trim()}`,
       };
     }
-    const manifestText = await this.deps.life.readRunOutput(`${found.slug}/manifest.json`);
+    const manifestText = await this.deps.life.readRunOutput(`${slug}/manifest.json`);
     if (!manifestText.ok) return manifestText;
     const manifest = JSON.parse(manifestText.text) as ManifestTab[];
     const tabs: OutputTab[] = [];
     for (const m of manifest) {
-      const grid = await this.deps.life.readRunOutput(`${found.slug}/${m.file}`);
+      const grid = await this.deps.life.readRunOutput(`${slug}/${m.file}`);
       if (!grid.ok) return grid;
       tabs.push({
         title: m.title,
@@ -328,7 +310,25 @@ export class ProjectService<R> {
         formats: m.formats,
       });
     }
-    const formulas = manifest.reduce((n, m) => n + (m.formulas ?? 0), 0);
+    return { ok: true, ran, manifest, tabs };
+  }
+
+  /**
+   * Run the pipeline in the sandbox and queue its outputs for the project's sheet. The
+   * answer comes back as soon as the run is read: writing to Google happens in the queue.
+   */
+  async run(
+    owner: string,
+    project: string
+  ): Promise<
+    { ok: true; sheet_url: string; tabs: RunTab[]; printed: string; run: string } | SandboxRefusal
+  > {
+    const found = this.find(project);
+    if (!found) return noProject(project);
+    const { maxOutputCells, previewRows } = await this.deps.limits();
+    const read = await this.readRun(owner, found.slug, maxOutputCells);
+    if (!read.ok) return read;
+    const { ran, manifest, tabs } = read;
     const ranAt = this.deps.now();
     const about = aboutTab(
       found.name,
@@ -337,52 +337,86 @@ export class ProjectService<R> {
         title: m.title,
         about:
           m.kind === "data" ? `${m.about} ${(m.rows - 1).toLocaleString("en-US")} rows.` : m.about,
-        rows: m.rows - 1,
-      })),
-      formulas ? "Checking…" : checksText(0, [])
+      }))
     );
+    const run = this.deps.newId();
+    await this.deps.staging.put(`${found.slug}/${run}.json`, JSON.stringify([about, ...tabs]));
+    this.deps.kv.put(KEY(found.slug), {
+      ...found,
+      last_run_at: ranAt,
+      latest_run: run,
+      sheet: { run, state: "updating", at: ranAt },
+    } satisfies Project);
+    await this.deps.updates.send({ project: found.slug, run });
+    return {
+      ok: true,
+      run,
+      sheet_url: sheetUrl(found.sheet_id),
+      tabs: manifest.map((m, i) => ({
+        title: m.title,
+        kind: m.kind,
+        rows: m.rows - 1,
+        cols: m.cols,
+        preview: tabs[i].cells.slice(0, previewRows + 1).map(shown),
+      })),
+      // What the pipeline printed, minus the runner's own summary line.
+      printed: ran.stdout.trim().split("\n").slice(0, -1).join("\n").trim(),
+    };
+  }
+
+  /**
+   * Write a queued run to the project's sheet. A run a newer one has replaced is skipped,
+   * and one project's writes never overlap: a second waits (retries) for the first.
+   */
+  async applyUpdate(update: SheetUpdate, token: string): Promise<UpdateOutcome> {
+    const key = `${update.project}/${update.run}.json`;
+    const found = this.deps.kv.get<Project>(KEY(update.project));
+    if (!found || found.latest_run !== update.run) {
+      await this.deps.staging.delete([key]);
+      return { ok: true, outcome: "skipped" };
+    }
+    const lockKey = `pushing:${update.project}`;
+    const lock = this.deps.kv.get<{ run: string; until: number }>(lockKey);
+    if (lock && lock.until > this.deps.now() && lock.run !== update.run) {
+      return { ok: false, retry: true, error: "Another write to this sheet is still running." };
+    }
+    this.deps.kv.put(lockKey, { run: update.run, until: this.deps.now() + PUSH_LOCK_MS });
     try {
+      const body = await this.deps.staging.get(key);
+      if (body === undefined) return { ok: true, outcome: "skipped" };
       const pushed = await this.deps.sheets.push(
         token,
         found.sheet_id,
-        [about.tab, ...tabs],
+        JSON.parse(body) as OutputTab[],
         found.tabs
       );
-      const checks = formulas
-        ? await this.deps.sheets.check(token, found.sheet_id, tabs)
-        : { checked: 0, mismatches: [] };
-      if (formulas) {
-        await this.deps.sheets.writeCell(
-          token,
-          found.sheet_id,
-          about.checksCell,
-          checksText(checks.checked, checks.mismatches)
-        );
+      // Read again: a newer run may have been queued while this one was written.
+      const now = this.deps.kv.get<Project>(KEY(update.project));
+      if (now) {
+        this.deps.kv.put(KEY(update.project), {
+          ...now,
+          tabs: pushed.hashes,
+          sheet:
+            now.latest_run === update.run
+              ? { run: update.run, state: "done", at: this.deps.now() }
+              : now.sheet,
+        } satisfies Project);
       }
-      this.deps.kv.put(KEY(found.slug), {
-        ...found,
-        tabs: pushed.hashes,
-        last_run_at: ranAt,
-      });
-      return {
-        ok: true,
-        sheet_url: sheetUrl(found.sheet_id),
-        tabs: manifest.map((m, i) => ({
-          title: m.title,
-          kind: m.kind,
-          rows: m.rows - 1,
-          cols: m.cols,
-          formulas: m.formulas ?? 0,
-          preview: tabs[i].cells.slice(0, previewRows + 1).map((row) => row.map(shown)),
-        })),
-        checks,
-        written: pushed.written,
-        removed: pushed.removed,
-        // What the pipeline printed, minus the runner's own summary line.
-        printed: ran.stdout.trim().split("\n").slice(0, -1).join("\n").trim(),
-      };
+      await this.deps.staging.delete([key]);
+      return { ok: true, outcome: "written" };
     } catch (err) {
-      return refusal(err);
+      const failed = refusal(err);
+      if ("unauthorized" in failed) return failed;
+      const now = this.deps.kv.get<Project>(KEY(update.project));
+      if (now?.latest_run === update.run) {
+        this.deps.kv.put(KEY(update.project), {
+          ...now,
+          sheet: { run: update.run, state: "failed", at: this.deps.now(), error: failed.error },
+        } satisfies Project);
+      }
+      return { ok: false, retry: true, error: failed.error };
+    } finally {
+      this.deps.kv.delete(lockKey);
     }
   }
 
@@ -409,6 +443,7 @@ export class ProjectService<R> {
       return { ok: false, error: `Could not remove the project's files: ${removed.stderr.trim()}` };
     }
     this.deps.kv.delete(KEY(found.slug));
+    await this.deps.staging.delete(await this.deps.staging.list(`${found.slug}/`));
     return { ok: true, name: found.name, sheet_url: sheetUrl(found.sheet_id) };
   }
 
@@ -419,7 +454,14 @@ export class ProjectService<R> {
     page: number,
     token: string
   ): Promise<
-    | { ok: true; header: string[]; rows: string[][]; total: number; from: number }
+    | {
+        ok: true;
+        header: string[];
+        rows: string[][];
+        total: number;
+        from: number;
+        sheet?: SheetState;
+      }
     | SandboxRefusal
     | Unauthorized
   > {
@@ -429,18 +471,20 @@ export class ProjectService<R> {
     const offset = Math.max(0, Math.floor(page) - 1) * pageRows;
     try {
       const got = await this.deps.sheets.read(token, found.sheet_id, tab, offset, pageRows);
-      return { ok: true, ...got, from: offset + 1 };
+      return { ok: true, ...got, from: offset + 1, sheet: found.sheet };
     } catch (err) {
       return refusal(err);
     }
   }
 }
 
-/** A cell as the model reads it: a formula shows the value pandas computed for it. */
-function shown(cell: unknown): string {
-  const v = isFormula(cell) ? cell.e : cell;
-  return v === null || v === undefined ? "" : String(v);
+/** A row as the model reads it. */
+function shown(row: unknown[]): string[] {
+  return row.map((v) => (v === null || v === undefined ? "" : String(v)));
 }
+
+/** How long a sheet write may hold its project before another may take over. */
+const PUSH_LOCK_MS = 5 * 60 * 1000;
 
 function view(p: Project): ProjectView {
   const { tabs, ...rest } = p;

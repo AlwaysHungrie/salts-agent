@@ -3,7 +3,7 @@
 The project's pipeline.py (in /workspace/<project>) may end with
     outputs = {"Tab name": Tab(DataFrame, about=..., formats=...) or DataFrame, ...}
 Every sheet of every file in data/ is written as a data tab whatever the pipeline does, then
-each output. Each tab is a JSON grid (header row first; a formula cell is {"f", "e"}) in
+each output. Each tab is a JSON grid of values (header row first) in
 /tmp/salts-out/<project>/, with a manifest, for the Worker to push to the project's Google
 Sheet. Outputs go to /tmp, not /workspace, so they are never saved with the workspace.
 """
@@ -30,11 +30,10 @@ outputs = ns.get("outputs", {})
 if not isinstance(outputs, dict):
     sys.exit('pipeline.py must end with outputs = {"Tab name": Tab(DataFrame, ...), ...}.')
 
-salts._register_files()
 tabs = []  # (title, frame, kind, about, formats, source)
-for title, (df, src, sheet) in salts._DATA.items():
-    about = f"Raw data from {src}" + (f", sheet {sheet}" if sheet and sheet != os.path.splitext(src)[0] else "") + ", as uploaded." if src else "Data the pipeline prepared for the formulas to point at."
-    tabs.append((title, df, "data", about, {}, {"file": src, "sheet": sheet} if src else None))
+for title, (df, src, sheet) in salts.data_tabs().items():
+    named = f", sheet {sheet}" if sheet != os.path.splitext(src)[0] else ""
+    tabs.append((title, df, "data", f"Raw data from {src}{named}, as uploaded.", {}, {"file": src, "sheet": sheet}))
 
 for title, value in outputs.items():
     tab = value if isinstance(value, salts.Tab) else None
@@ -65,7 +64,7 @@ def inferred(df, col):
     """A column's format when the pipeline named none: dates as dates, fractions to 2 places."""
     if pd.api.types.is_datetime64_any_dtype(df[col]):
         return "date"
-    vals = [v.expect if isinstance(v, salts.Formula) else v for v in df[col].tolist()]
+    vals = df[col].tolist()
     nums = [v for v in vals if isinstance(v, (int, float)) and not isinstance(v, bool) and v == v]
     if nums and len(nums) == len([v for v in vals if v not in (None, "")]):
         if any(isinstance(v, float) and not float(v).is_integer() for v in nums):
@@ -77,7 +76,7 @@ shutil.rmtree(out, ignore_errors=True)
 os.makedirs(out)
 manifest = []
 for i, (title, df, kind, about, formats, source) in enumerate(tabs):
-    grid = salts.resolve(df)
+    grid = salts.grid(df)
     header = grid[0]
     fmt = [formats.get(c, formats.get(orig)) or inferred(df, orig) for c, orig in zip(header, df.columns)]
     with open(f"{out}/{i}.json", "w") as f:
@@ -91,7 +90,6 @@ for i, (title, df, kind, about, formats, source) in enumerate(tabs):
         "about": about,
         "formats": fmt,
         "source": source,
-        "formulas": sum(1 for row in grid[1:] for c in row if isinstance(c, dict)),
     })
 with open(f"{out}/manifest.json", "w") as f:
     json.dump(manifest, f)

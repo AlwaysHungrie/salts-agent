@@ -285,6 +285,8 @@ export class SandboxLifecycle<R> {
         error: `The sandbox could not restore its saved files, so it stopped without changing them: ${err instanceof Error ? err.message : err}`,
       };
     }
+    // A saved workspace that was empty restores as no folder at all.
+    await files.mkdir(WORKSPACE, { recursive: true });
     return undefined;
   }
 
@@ -299,6 +301,7 @@ export class SandboxLifecycle<R> {
   private async saveWorkspace(): Promise<void> {
     if (!this.host.backups || !this.host.container?.running) return;
     const previous = this.host.kv.get<R>(KEY.backup);
+    await this.host.files?.mkdir(WORKSPACE, { recursive: true });
     const record = await this.host.backups.backup(WORKSPACE);
     this.host.kv.put(KEY.backup, record);
     if (previous !== undefined) await this.host.backups.delete(previous).catch(() => undefined);

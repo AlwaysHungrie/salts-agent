@@ -104,9 +104,11 @@ Each piece of work is a **project**. A project keeps your files and the steps yo
 
 Each sheet is laid out so you can follow it:
 
-- The **About** tab comes first. It says what each tab shows, when the project last ran, and whether the checks passed.
+- The **About** tab comes first. It says what each tab shows and when the project last ran.
 - Next comes a **data** tab for each sheet of each file you sent, such as "Orders (data)", with your rows exactly as you sent them.
-- Then come your agent's tables. Their numbers are formulas that point at the data tabs, so you can click any number to see how it was worked out. After each run, your agent checks that every formula shows the value it worked out itself, and the About tab says if any differ.
+- Then come your agent's tables, one tab each.
+
+Your agent replies as soon as its work is done, and the sheet updates straight after. A big file can take up to a minute to appear.
 
 Your agent works on your files in its own **sandbox**, a private space where it can run calculations on your data.
 
