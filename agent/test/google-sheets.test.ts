@@ -95,13 +95,25 @@ async function connected() {
 }
 
 describe("the capability", () => {
-  it("is a preview: switchable, but offers the model no tools or instructions yet", () => {
+  it("offers the six project tools and their instructions only while switched on", () => {
     const sheets = CAPABILITY_BY_ID.get("google_sheets")!;
     expect(sheets.flag).toBe("cap_google_sheets");
-    expect(sheets.preview).toBe(true);
-    const on = config({ cap_google_sheets: 1 });
-    expect(toolsFor(on).map((t) => t.name)).toEqual(toolsFor(config()).map((t) => t.name));
-    expect(capabilityInstructions(on)).toEqual(capabilityInstructions(config()));
+    expect(sheets.preview).toBeUndefined();
+    const tools = [
+      "create_project",
+      "list_projects",
+      "add_project_file",
+      "edit_pipeline",
+      "run_project",
+      "read_output",
+    ];
+    expect(sheets.tools).toEqual(tools);
+    const names = (c: Config) => toolsFor(c).map((t) => t.name);
+    expect(names(config())).not.toContain("run_project");
+    expect(names(config({ cap_google_sheets: 1 }))).toEqual(expect.arrayContaining(tools));
+    expect(capabilityInstructions(config({ cap_google_sheets: 1 })).join()).toContain(
+      "pipeline.py"
+    );
   });
 
   it("ships off", () => {

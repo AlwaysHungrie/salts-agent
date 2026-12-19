@@ -9,6 +9,8 @@ out/
 .dev.vars.*
 !.dev.vars.example
 .wrangler/
+# Generated on every test run from agent/wrangler.jsonc (vitest.config.ts).
+agent/vitest.wrangler.json
 .cf.env
 .terraform/
 *.tfstate

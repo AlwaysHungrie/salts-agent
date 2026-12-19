@@ -14,7 +14,7 @@ import {
 import { exchangeCode, pkceChallenge, randomToken } from "../mcp";
 import { deploymentSettings } from "../settings";
 import { ApiError, errorMessage } from "../worker/http";
-import { directory, registry } from "../worker/stores";
+import { directory, registry, sandbox } from "../worker/stores";
 import { type AgentCall, AgentParams, agentRoute, may } from "./agent";
 
 const SandboxSchema = z
@@ -47,23 +47,24 @@ export function monthResetsAt(at = Date.now()): string {
   return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)).toISOString();
 }
 
-/** The agent's sandbox, and the minutes its owner account has left this month. */
-async function sandboxStatus(env: Env, owner: string) {
-  const used = owner ? await directory(env).sandboxUsedMs(owner) : 0;
+/** The agent's sandbox, and the minutes its owner account has used this month. */
+async function sandboxStatus(env: Env, agentId: string, owner: string) {
+  const box = await sandbox(env, agentId).status();
+  // The pool holds finished stretches; a container awake now adds its time so far.
+  const used = (owner ? await directory(env).sandboxUsedMs(owner) : 0) + box.awakeMs;
   return {
-    // The container lands with the sandbox itself; until then it never runs.
-    state: "sleeping" as const,
+    state: box.state,
     used_minutes: Math.round(used / 6000) / 10,
     quota_minutes: (await deploymentSettings(env)).sandbox_quota_minutes,
     resets_at: monthResetsAt(),
   };
 }
 
-async function status({ env, reg, agent }: AgentCall) {
+async function status({ env, reg, agent, agentId }: AgentCall) {
   return {
     connection: await reg.googleSheets(),
     available: !!googleSheetsClient(env),
-    sandbox: await sandboxStatus(env, agent.admin_email),
+    sandbox: await sandboxStatus(env, agentId, agent.admin_email),
   };
 }
 

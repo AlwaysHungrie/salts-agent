@@ -182,6 +182,14 @@ export type DeploymentSettings = {
   sandbox_run_seconds: number;
   /** The container size every sandbox starts on: one of `SANDBOX_INSTANCES`. */
   sandbox_instance: SandboxInstance;
+  /** How many Google Sheets projects one agent may hold. */
+  sandbox_max_projects: number;
+  /** The most cells one run may push to a project's Google Sheet, all tabs together. */
+  sandbox_max_output_cells: number;
+  /** Rows per `read_output` page. */
+  sandbox_output_page_rows: number;
+  /** Rows of each tab a run shows the model, so it can describe results without reading them. */
+  sandbox_preview_rows: number;
 
   /* ---- soft defaults ---- */
 
@@ -342,6 +350,15 @@ export const SETTINGS_FIELDS: readonly SettingsField[] = [
   ),
   INT("sandbox_idle_seconds", 30, 3600, "seconds a sandbox stays awake after its last use"),
   INT("sandbox_run_seconds", 10, 3600, "seconds one sandbox command may run before it is stopped"),
+  INT("sandbox_max_projects", 1, 1000, "Google Sheets projects one agent may hold"),
+  INT(
+    "sandbox_max_output_cells",
+    1,
+    10_000_000,
+    "cells one run may push to a project's sheet, all tabs together (Google's cap is 10M)"
+  ),
+  INT("sandbox_output_page_rows", 1, 1000, "rows one read_output page shows"),
+  INT("sandbox_preview_rows", 0, 100, "rows of each tab a run's report shows the model"),
   {
     key: "sandbox_instance",
     kind: "string",

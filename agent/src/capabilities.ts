@@ -12,6 +12,8 @@ import {
   type McpToolResult,
 } from "./mcp";
 import { GOOGLE_CALENDAR_INSTRUCTIONS, GOOGLE_CALENDAR_TOOLS } from "./google-calendar";
+import { GOOGLE_SHEETS_INSTRUCTIONS, GOOGLE_SHEETS_TOOLS } from "./google-sheets-tools";
+import type { AnalystSandbox } from "./sandbox/analyst-sandbox";
 import { VOICE_SAMPLE_RATE, pcm16ToOggOpus } from "./opus";
 import { base64ToBytes } from "./util/bytes";
 import type { Hex } from "viem";
@@ -438,9 +440,15 @@ export const CAPABILITIES: Capability[] = [
     note:
       "The sandbox is where your agent works on your data and runs its calculations. Each account has a monthly time limit. The sandbox turns off when it isn't in use, and your agent turns it back on when it's needed.\n\n" +
       "Anyone who can chat with this agent can read and change the spreadsheets it makes.",
-    // The connection and the sandbox's status come first; its tools follow.
-    preview: true,
-    tools: [],
+    instructions: GOOGLE_SHEETS_INSTRUCTIONS,
+    tools: [
+      "create_project",
+      "list_projects",
+      "add_project_file",
+      "edit_pipeline",
+      "run_project",
+      "read_output",
+    ],
     fields: [],
   },
   {
@@ -538,6 +546,12 @@ export type ToolContext = {
   uploadAttachment: (server: McpServerRow, id: string) => Promise<string>;
   /** The PDFs, workbooks and CSVs this chat's messages carried, newest first. */
   sharedFiles: () => { id: string; name: string }[];
+  /** The bytes of one of `sharedFiles`, or null when it is not one or no longer stored. */
+  readSharedFile: (id: string) => Promise<{ name: string; bytes: ArrayBuffer } | null>;
+  /** The email of the account that owns this agent; "" when it has none. */
+  ownerEmail: () => Promise<string>;
+  /** This agent's Analyst Sandbox, which also keeps its Google Sheets projects. */
+  sandbox: () => DurableObjectStub<AnalystSandbox>;
   /** Every readable document in this chat (text files, transcripts, parsed PDFs). */
   documents: () => Promise<SearchDocument[]>;
   /**
@@ -1551,7 +1565,9 @@ async function walletKey(ctx: ToolContext): Promise<Hex> {
   return key;
 }
 
-const TOOL_BY_NAME = new Map([...TOOLS, ...GOOGLE_CALENDAR_TOOLS].map((t) => [t.name, t]));
+const TOOL_BY_NAME = new Map(
+  [...TOOLS, ...GOOGLE_CALENDAR_TOOLS, ...GOOGLE_SHEETS_TOOLS].map((t) => [t.name, t])
+);
 
 /** The tools to offer this turn: those belonging to a ready capability. */
 export function toolsFor(config: Config): ToolSpec[] {

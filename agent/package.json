@@ -24,6 +24,7 @@
   },
   "dependencies": {
     "@ai-sdk/openai": "^4.0.60",
+    "@cloudflare/sandbox": "1.0.3",
     "@cloudflare/shell": "^0.4.3",
     "@cloudflare/think": "^0.17.0",
     "@evan/opus": "^1.0.3",
@@ -46,6 +47,6 @@
     "typescript": "^5.9.2",
     "typescript-eslint": "^8.71.0",
     "vitest": "^4.1.11",
-    "wrangler": "^4.42.0"
+    "wrangler": "^4.176.0"
   }
 }

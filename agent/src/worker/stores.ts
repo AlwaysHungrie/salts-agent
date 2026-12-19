@@ -9,6 +9,11 @@ export function registry(env: Env, agentId: string) {
   return env.SessionRegistry.get(env.SessionRegistry.idFromName(agentId));
 }
 
+/** One agent's Analyst Sandbox: its container, saved workspace and idle timer. */
+export function sandbox(env: Env, agentId: string) {
+  return env.AnalystSandbox.get(env.AnalystSandbox.idFromName(agentId));
+}
+
 /** The index of which agents exist. A DO namespace cannot be enumerated. */
 export function directory(env: Env) {
   return env.AgentDirectory.get(env.AgentDirectory.idFromName("root"));

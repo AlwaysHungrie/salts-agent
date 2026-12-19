@@ -33,6 +33,20 @@ export function mcpUploadNotes(
     );
 }
 
+/**
+ * Name each workbook or CSV for the Google Sheets tools, which take it by name: the model
+ * cannot read a workbook itself, and would not otherwise know one was attached.
+ */
+export function sheetsProjectNotes(config: Config, attachments: Attachment[]): string[] {
+  if (!enabled(config, "google_sheets")) return [];
+  return attachments
+    .filter((a) => isForwardable(a) && a.kind !== "pdf")
+    .map((a) => {
+      const name = a.name.replace(/[\]\r\n"]/g, " ");
+      return `[Attachment ${name}: to analyse it, put it in a Google Sheets project: create_project(files=["${name}"]), or add_project_file(file="${name}") for an existing one]`;
+    });
+}
+
 /** Upload a file to a server, once per server and URL, and return the server's id for it. */
 export async function uploadAttachment(
   host: SessionHost,
@@ -114,7 +128,8 @@ export async function ensureParsed(host: SessionHost, attachment: Attachment): P
         authorization: `Bearer ${host.openrouterKey()}`,
         "content-type": "application/json",
       },
-      body: JSON.stringify({ provider: NO_TRAIN,
+      body: JSON.stringify({
+        provider: NO_TRAIN,
         model: host.model(),
         // One token is enough: the annotation is attached to the message either way,
         // and nothing here reads what the model actually said.

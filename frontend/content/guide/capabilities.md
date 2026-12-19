@@ -98,7 +98,11 @@ Anyone who can talk to your agent can read and change your calendar. If your age
 
 ## Google Sheets
 
-Google Sheets is where your agent will analyse your files. It works on them in its own **sandbox**, and puts the results in a Google Sheet in your own Google Drive. The analysis itself is still being built. For now, you can connect your Google account and see your sandbox time.
+Lets your agent analyse your spreadsheets and CSV files and show the results in a Google Sheet in your own Google Drive. Attach a file and ask in your own words, for example "Analyse these sales by region", "Add a profit margin column" or "Make a pivot of sales by month and category". Your agent replies with a link to the sheet.
+
+Each piece of work is a **project**. A project keeps your files and the steps your agent wrote to analyse them, and has its own Google Sheet with a tab for each result. When you ask for a change, your agent updates the steps and runs them again, and the sheet updates. Tabs that didn't change are left as they are. Ask "What projects do you have?" to see them all, with their links.
+
+Your agent works on your files in its own **sandbox**, a private space where it can run calculations on your data.
 
 After you switch it on, click **Connect** and sign in with your Google account. Google asks you to let the agent see, create and change the files it makes in your Drive. It can't open anything else in your Drive. Google then brings you back to the Capabilities page, which shows the account that is connected.
 
@@ -106,6 +110,8 @@ Under the connection you'll see your **Sandbox**:
 
 - **Active** or **Inactive** shows whether the sandbox is working right now. It turns on when your agent needs it, and turns off a few minutes after it finishes.
 - The bar fills up as your account uses its sandbox time, and the line under it shows what you have left this month. All of your agents share the same monthly time, and it starts over on the first of each month.
+
+Change your data by asking your agent rather than editing the sheet. The next time your agent runs the project, it replaces what you typed in its tabs.
 
 Anyone who can talk to your agent can read and change the sheets it makes. To stop your agent using your Google account, click **Disconnect**. That also removes your agent's access from your Google account.
 

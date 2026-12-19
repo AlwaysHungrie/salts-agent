@@ -561,6 +561,51 @@ kept in the directory's `sandbox_usage` table by account and month, so every age
 account owns draws from the same minutes. The sandbox limits are the `sandbox_quota_minutes`,
 `sandbox_idle_seconds`, `sandbox_run_seconds` and `sandbox_instance` deployment settings.
 
+**Analyst Sandbox** (`src/sandbox/`): one `AnalystSandbox` Durable Object per agent (by agent
+id), each with a Cloudflare container (`sandbox/Dockerfile`: Python 3.12, pandas, openpyxl,
+gspread) started on demand with `ctx.container`. The lifecycle (`lifecycle.ts`) starts the
+container on the first command if the owner account has minutes left, on the
+`sandbox_instance` size, with no internet and a hard timeout of the month's remaining
+minutes; restores `/workspace` from R2 (`SANDBOX_WORKSPACES`, via the SDK's
+`DirectoryBackup`) on every start and saves it after every write or command (a restore
+that fails stops the container and refuses the call, so an empty workspace is never saved
+over the backup; the image has no `/workspace`, as overlayfs will not swap a directory from
+an image layer); runs each
+command under `sandbox_run_seconds`; and stops the container after `sandbox_idle_seconds`
+of quiet (a DO alarm), charging the awake time to the account's pool. A container the
+platform stopped on its own is charged only up to its idle window plus a safety margin.
+Deleting an agent wipes its sandbox and saved workspace.
+
+**Google Sheets projects** (`src/sandbox/projects.ts`, tools in `src/google-sheets-tools.ts`):
+a project is a folder `/workspace/<slug>` holding the user's files under `data/` and
+`pipeline.py`, the project's source of truth, plus a Google Sheet in the user's Drive. The
+agent only knows projects from the sandbox Durable Object's own records (`project:<slug>`),
+never from Drive. Tools: `create_project` (folder, a starter pipeline that loads every file
+in `data/` into a tab, the sheet, then any chat files named in `files`), `list_projects`,
+`add_project_file` (a workbook or CSV shared in the chat), `edit_pipeline` (saves
+`pipeline.py` and runs it), `run_project` (runs it unchanged) and `read_output`. The common
+ask, analysing a shared file, takes two tool rounds: `create_project`, then `edit_pipeline`,
+so it fits in `max_tool_rounds`. A run runs `/opt/salts/runner.py` (baked into the image), which executes
+`pipeline.py` and writes each entry of its `outputs = {"Tab": DataFrame}` as a JSON grid to
+`/tmp/salts-out/<slug>/` (outside the saved workspace), refusing past
+`sandbox_max_output_cells`. The Durable Object reads the grids back and pushes them to the
+sheet with the user's token (`sheet-writer.ts`): only tabs whose data hash changed are
+rewritten, in four calls whatever their number; tabs no output names are dropped; text
+starting with `=` is written as text, never as a formula. The token is passed in per call
+from the registry and never stored with the sandbox or sent into the container, which has
+no internet. A run's report gives the model each tab's header and first
+`sandbox_preview_rows` rows, so it can describe results without another call;
+`read_output` reads a page (`sandbox_output_page_rows`) of a tab from the sheet for rows past
+those. Each agent holds at most `sandbox_max_projects` projects.
+
+Building and running it needs Docker: `wrangler deploy` and `wrangler dev` build the image
+(wrangler ≥ 4.176 for the container `images` field). Each environment needs its workspace
+bucket before its first deploy (`salt-agent-sandbox`, `salt-agent-sandbox-staging`). The
+test pool's bundled wrangler predates that field, so `vitest.config.ts` hands the pool a
+copy of `wrangler.jsonc` without `containers` (`vitest.wrangler.json`, generated each run,
+git-ignored); in tests the Durable Object has no container, and the lifecycle is tested
+against a fake one.
+
 **Tool capabilities** hand the model functions it may call. A turn runs up to `max_tool_rounds`
 tool rounds (a deployment setting) — call, run, feed the results back — before it must answer, on both the streaming
 and non-streaming paths. **Input capabilities** change what a turn may carry in: images

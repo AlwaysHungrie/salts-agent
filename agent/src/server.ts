@@ -33,6 +33,8 @@ import { directory, registry } from "./worker/stores";
 
 export { SessionAgent } from "./agent";
 export { AgentDirectory, SessionRegistry, UserLists } from "./registry";
+export { AnalystSandbox } from "./sandbox/analyst-sandbox";
+export { DirectoryBackupGateway } from "@cloudflare/sandbox";
 
 /**
  * Checks before any route: the deployment is configured, CORS preflight, and the

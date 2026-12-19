@@ -176,10 +176,15 @@ async function capabilityRefusal(
   if (!enabled(config, "file_ingest")) {
     return refuse("File ingest is off. Turn it on under Capabilities.", 400);
   }
-  // The model cannot read a workbook; only an MCP server that takes uploads can.
-  if (kind === "sheet" && !(enabled(config, "mcp") && host.mcpServers().some(acceptsUploads))) {
+  // The model cannot read a workbook; a Google Sheets project or an MCP server that
+  // takes uploads can.
+  if (
+    kind === "sheet" &&
+    !enabled(config, "google_sheets") &&
+    !(enabled(config, "mcp") && host.mcpServers().some(acceptsUploads))
+  ) {
     return refuse(
-      `${file.name} is an Excel workbook. Connect an MCP server that reads spreadsheets (such as analyst) under Capabilities to send one.`,
+      `${file.name} is an Excel workbook. Turn on Google Sheets, or connect an MCP server that reads spreadsheets (such as analyst), under Capabilities to send one.`,
       415
     );
   }

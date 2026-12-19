@@ -64,7 +64,8 @@ const ConnectSchema = z.object({
 async function view({ env, agentId, email }: AgentCall, refresh = true) {
   const dir = directory(env);
   const signup = await dir.whatsappSignup();
-  let row = await dir.agentPhoneNumber(agentId);
+  // Typed as the plain row: the RPC result is also Disposable, which a refreshed row is not.
+  let row: PhoneNumberRow | undefined = await dir.agentPhoneNumber(agentId);
   if (row && refresh) row = await refreshStatus(env, row);
   const fresh = row && row.wa_code && Date.now() - row.wa_code_at < CODE_TTL_MS;
   return {

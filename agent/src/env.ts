@@ -1,5 +1,6 @@
 import { SessionAgent } from "./agent";
 import { AgentDirectory, SessionRegistry, UserLists } from "./registry";
+import type { AnalystSandbox } from "./sandbox/analyst-sandbox";
 
 export type Env = {
   SessionAgent: DurableObjectNamespace<SessionAgent>;
@@ -8,6 +9,10 @@ export type Env = {
   AgentDirectory: DurableObjectNamespace<AgentDirectory>;
   /** One account's lists, by the owner's email: shared by every agent the account owns. */
   UserLists: DurableObjectNamespace<UserLists>;
+  /** One Analyst Sandbox per agent, by agent id: a container started on demand. */
+  AnalystSandbox: DurableObjectNamespace<AnalystSandbox>;
+  /** Each agent's sandbox `/workspace`, saved between container runs. */
+  SANDBOX_WORKSPACES: R2Bucket;
   /** Object storage the workspace spills large files into: images, PDFs, clips. */
   FILES: R2Bucket;
   /**

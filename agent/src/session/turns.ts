@@ -39,9 +39,10 @@ export function userText(host: SessionHost, message: string, attachments: Attach
     // file is not sent: the model opens it from the workspace when it needs to.
     if (a.kind === "image") return `--- attached image: ${a.name} (id ${a.id}) ---`;
     if (a.kind === "pdf") return `--- attached PDF: ${a.name} ---`;
-    // A workbook is not readable here; an MCP server opens it (see the upload note).
+    // A workbook is not readable here; a Google Sheets project or an MCP server opens it.
+    // Which one is decided per turn, so its attachment note says how.
     if (a.kind === "sheet") {
-      return `--- attached Excel workbook: ${a.name}. It cannot be read here; open it with an MCP tool that takes upload_id ---`;
+      return `--- attached Excel workbook: ${a.name}. It cannot be read here; hand it to a tool as its attachment note says ---`;
     }
     return `--- attached file: ${a.name}, in the workspace at ${a.path} ---`;
   });
@@ -329,7 +330,8 @@ export async function nameSession(host: SessionHost, userMessage: string, reply:
         Authorization: `Bearer ${host.openrouterKey()}`,
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({ provider: NO_TRAIN,
+      body: JSON.stringify({
+        provider: NO_TRAIN,
         model: host.model(),
         messages: [
           { role: "system", content: TITLE_PROMPT },

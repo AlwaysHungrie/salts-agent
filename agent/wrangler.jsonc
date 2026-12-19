@@ -16,17 +16,28 @@
       { "name": "SessionAgent", "class_name": "SessionAgent" },
       { "name": "SessionRegistry", "class_name": "SessionRegistry" },
       { "name": "AgentDirectory", "class_name": "AgentDirectory" },
-      { "name": "UserLists", "class_name": "UserLists" }
+      { "name": "UserLists", "class_name": "UserLists" },
+      { "name": "AnalystSandbox", "class_name": "AnalystSandbox" }
     ]
   },
   "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["SessionAgent"] },
     { "tag": "v2", "new_sqlite_classes": ["SessionRegistry"] },
     { "tag": "v3", "new_sqlite_classes": ["AgentDirectory"] },
-    { "tag": "v4", "new_sqlite_classes": ["UserLists"] }
+    { "tag": "v4", "new_sqlite_classes": ["UserLists"] },
+    { "tag": "v5", "new_sqlite_classes": ["AnalystSandbox"] }
   ],
   "r2_buckets": [
-    { "binding": "FILES", "bucket_name": "salt-agent-files" }
+    { "binding": "FILES", "bucket_name": "salt-agent-files" },
+    { "binding": "SANDBOX_WORKSPACES", "bucket_name": "salt-agent-sandbox" }
+  ],
+  // The Analyst Sandbox: one container per agent, started on demand and stopped when idle.
+  "containers": [
+    {
+      "class_name": "AnalystSandbox",
+      "scheduling_policy": "durable_object",
+      "images": { "sandbox": { "dockerfile": "./sandbox/Dockerfile" } }
+    }
   ],
   // Cloudflare Email Service: order codes go out through it (src/email.ts), from
   // EMAIL_FROM below, on the salts.dev sending domain. `remote` makes `wrangler dev` send
@@ -60,17 +71,27 @@
           { "name": "SessionAgent", "class_name": "SessionAgent" },
           { "name": "SessionRegistry", "class_name": "SessionRegistry" },
           { "name": "AgentDirectory", "class_name": "AgentDirectory" },
-          { "name": "UserLists", "class_name": "UserLists" }
+          { "name": "UserLists", "class_name": "UserLists" },
+          { "name": "AnalystSandbox", "class_name": "AnalystSandbox" }
         ]
       },
       "migrations": [
         { "tag": "v1", "new_sqlite_classes": ["SessionAgent"] },
         { "tag": "v2", "new_sqlite_classes": ["SessionRegistry"] },
         { "tag": "v3", "new_sqlite_classes": ["AgentDirectory"] },
-        { "tag": "v4", "new_sqlite_classes": ["UserLists"] }
+        { "tag": "v4", "new_sqlite_classes": ["UserLists"] },
+        { "tag": "v5", "new_sqlite_classes": ["AnalystSandbox"] }
       ],
       "r2_buckets": [
-        { "binding": "FILES", "bucket_name": "salt-agent-files-staging" }
+        { "binding": "FILES", "bucket_name": "salt-agent-files-staging" },
+        { "binding": "SANDBOX_WORKSPACES", "bucket_name": "salt-agent-sandbox-staging" }
+      ],
+      "containers": [
+        {
+          "class_name": "AnalystSandbox",
+          "scheduling_policy": "durable_object",
+          "images": { "sandbox": { "dockerfile": "./sandbox/Dockerfile" } }
+        }
       ],
       "send_email": [{ "name": "EMAIL" }],
       "vars": {

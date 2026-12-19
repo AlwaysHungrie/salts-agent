@@ -1,4 +1,6 @@
+import { readFileSync, writeFileSync } from "node:fs";
 import { cloudflareTest } from "@cloudflare/vitest-pool-workers";
+import ts from "typescript";
 import { defineConfig } from "vitest/config";
 import { openrouterMock } from "./test/openrouter-mock";
 import { TEST_CLERK_ISSUER } from "./test/clerk-key";
@@ -17,6 +19,32 @@ import { TEST_CLERK_ISSUER } from "./test/clerk-key";
  * Storage is not rolled back between tests in this version of the pool, so tests make
  * their own accounts and agents rather than sharing fixtures.
  */
+/**
+ * wrangler.jsonc without its `containers`, for the pool. The pool validates the config with
+ * its own bundled wrangler, which predates the container `images` field and refuses the
+ * whole file; and tests could not start a container anyway. Written beside wrangler.jsonc
+ * on every run (git-ignored), so its relative paths resolve the same and it never drifts.
+ * The Analyst Sandbox's Durable Object still binds; it just has no container in tests.
+ */
+function testWranglerConfig(): string {
+  const { config, error } = ts.parseConfigFileTextToJson(
+    "wrangler.jsonc",
+    readFileSync("./wrangler.jsonc", "utf8")
+  );
+  if (error)
+    throw new Error(`wrangler.jsonc: ${ts.flattenDiagnosticMessageText(error.messageText, "\n")}`);
+  const strip = (c: Record<string, unknown>) => {
+    delete c.containers;
+    for (const env of Object.values((c.env ?? {}) as Record<string, Record<string, unknown>>)) {
+      delete env.containers;
+    }
+    return c;
+  };
+  const path = "./vitest.wrangler.json";
+  writeFileSync(path, JSON.stringify(strip(config), null, 2));
+  return path;
+}
+
 export default defineConfig({
   test: {
     // Turn tests drive the real AI SDK client, which retries a 5xx with exponential
@@ -34,7 +62,7 @@ export default defineConfig({
   },
   plugins: [
     cloudflareTest({
-      wrangler: { configPath: "./wrangler.jsonc" },
+      wrangler: { configPath: testWranglerConfig() },
       // `remote` bindings in wrangler.jsonc (the email binding) are for `wrangler dev`;
       // tests stay local and never send real email.
       remoteBindings: false,
@@ -76,10 +104,9 @@ export default defineConfig({
           // Every network's chain is the stand-in in the mock, which the payment tests
           // load transactions into. The tests set where payments go.
           PAYMENT_RPC: Object.fromEntries(
-            ["ethereum", "base", "arbitrum", "optimism", "polygon", "solana", "base-sepolia"].map((id) => [
-              id,
-              `https://rpc.test/${id}`,
-            ])
+            ["ethereum", "base", "arbitrum", "optimism", "polygon", "solana", "base-sepolia"].map(
+              (id) => [id, `https://rpc.test/${id}`]
+            )
           ),
         },
         // Every outbound `fetch` from the Worker and from its Durable Objects, routed

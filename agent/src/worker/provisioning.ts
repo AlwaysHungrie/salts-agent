@@ -19,6 +19,7 @@ import {
   readConfig,
   type Registry,
   registry,
+  sandbox,
   writeConfig,
 } from "./stores";
 import { adminOf, noteWalletUse, withWalletKey } from "./wallet";
@@ -111,6 +112,10 @@ export async function deleteAgent(env: Env, origin: string, agentId: string): Pr
   // an agent (and so an account) frees the user's Google access too.
   await forgetGoogleCalendar(reg).catch(() => undefined);
   await forgetGoogleSheets(reg).catch(() => undefined);
+  // Stop the agent's sandbox and drop its saved workspace from R2.
+  await sandbox(env, agentId)
+    .wipe()
+    .catch(() => undefined);
   await reg.wipe();
 }
 

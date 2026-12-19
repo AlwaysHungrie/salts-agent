@@ -1295,6 +1295,26 @@ describe("a PDF sent to an MCP server that takes uploads", () => {
     expect(sent[0]).toMatchObject({ mime: XLSX, bytes: 13 });
   });
 
+  it("takes a workbook for Google Sheets with no server to read it, and names it for the tools", async () => {
+    const { sessionId, email, agentId } = await chatFixture();
+    await SELF.fetch(
+      `${BASE}/api/agents/${agentId}/config`,
+      as(email, {
+        method: "PATCH",
+        body: JSON.stringify({ cap_file_ingest: 1, cap_google_sheets: 1 }),
+      })
+    );
+    const res = await attachSheet(sessionId, email, "sales.xlsx");
+    expect(res.status).toBe(200);
+
+    const token = crypto.randomUUID().slice(0, 8);
+    await (await say(sessionId, email, `analyse this ${token}`)).text();
+    // The request is JSON, so the note's quotes arrive escaped.
+    expect(await turnFor(token)).toContain(
+      '[Attachment sales.xlsx: to analyse it, put it in a Google Sheets project: create_project(files=[\\"sales.xlsx\\"]), or add_project_file(file=\\"sales.xlsx\\") for an existing one]'
+    );
+  });
+
   it("keeps the pictures and files a tool makes, and hands the model links to them", async () => {
     const { sessionId, email } = await withServer("https://mcp.test/media/mcp", [MCP_MEDIA_TOOL]);
     const token = crypto.randomUUID().slice(0, 8);

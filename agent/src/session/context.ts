@@ -14,7 +14,8 @@ import {
 } from "../capabilities";
 import { qualifiedName } from "../mcp";
 import type { Config, ListSummary } from "../registry";
-import { base64ToBytes } from "../util/bytes";
+import { base64ToBytes, toArrayBuffer } from "../util/bytes";
+import { sandbox } from "../worker/stores";
 import {
   attachmentsOf,
   getAttachment,
@@ -30,6 +31,7 @@ import {
   ensureParsed,
   fileParts,
   mcpUploadNotes,
+  sheetsProjectNotes,
   parsedDocuments,
   uploadAttachment,
 } from "./documents";
@@ -170,7 +172,10 @@ export async function modelMessages(host: SessionHost, config: Config): Promise<
     // first turn that needs its words.
     for (const a of attachments) await ensureParsed(host, a);
     const parsed = await parsedDocuments(host, attachments);
-    const uploads = mcpUploadNotes(host, config, attachments);
+    const uploads = [
+      ...mcpUploadNotes(host, config, attachments),
+      ...sheetsProjectNotes(config, attachments),
+    ];
     // A parsed PDF travels as its text; the file is sent only when there is no parse.
     const parts = await fileParts(host, attachments, new Set(parsed.map((p) => p.id)));
     const content = [
@@ -543,6 +548,14 @@ export function toolContext(host: SessionHost, config: Config): ToolContext {
     transcribeAttachment: (id) => transcribeAttachment(host, id),
     uploadAttachment: (server, id) => uploadAttachment(host, server, id),
     sharedFiles: () => sharedFiles(host),
+    readSharedFile: async (id) => {
+      const file = sharedFiles(host).find((a) => a.id === id);
+      if (!file) return null;
+      const bytes = await host.workspace.readFileBytes(file.path);
+      return bytes ? { name: file.name, bytes: toArrayBuffer(bytes) } : null;
+    },
+    ownerEmail: () => host.ownerEmail(),
+    sandbox: () => sandbox(host.env, host.agentId()),
     documents: () => chatDocuments(host),
     similarities: (query, texts) => similarities(host, query, texts),
     latestFiles: () => latestFiles(host),
