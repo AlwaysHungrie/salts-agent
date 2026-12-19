@@ -562,8 +562,8 @@ account owns draws from the same minutes. The sandbox limits are the `sandbox_qu
 `sandbox_idle_seconds`, `sandbox_run_seconds` and `sandbox_instance` deployment settings.
 
 **Analyst Sandbox** (`src/sandbox/`): one `AnalystSandbox` Durable Object per agent (by agent
-id), each with a Cloudflare container (`sandbox/Dockerfile`: Python 3.12, pandas, openpyxl,
-gspread) started on demand with `ctx.container`. The lifecycle (`lifecycle.ts`) starts the
+id), each with a Cloudflare container (`sandbox/Dockerfile`: Python 3.12, pandas 2.x, openpyxl,
+gspread, all at exact versions so a rebuild never changes what pipelines run on) started on demand with `ctx.container`. The lifecycle (`lifecycle.ts`) starts the
 container on the first command if the owner account has minutes left, on the
 `sandbox_instance` size, with no internet and a hard timeout of the month's remaining
 minutes; restores `/workspace` from R2 (`SANDBOX_WORKSPACES`, via the SDK's
@@ -610,7 +610,9 @@ last run). Next, a `<sheet> (data)` tab for every sheet of every file in `data/`
 by the runner whatever the pipeline does. Then the pipeline's outputs, computed in pandas
 and written as values. `sandbox/salts.py` (on the image at `/opt/salts`) gives pipelines
 `raw()` (a data tab's table) and `Tab(df, about, formats)`, which names what a tab answers
-and its column formats. The token never goes with the sandbox's files or into the
+and its column formats. An output may not take the name About or an uploaded file's data
+tab name. The runner shows each warning once, so a warning raised per row never buries the
+error. The token never goes with the sandbox's files or into the
 container, which has
 no internet. A run's report gives the model each tab's header and first
 `sandbox_preview_rows` rows, so it can describe results without another call;

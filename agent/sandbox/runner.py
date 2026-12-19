@@ -13,6 +13,7 @@ import os
 import runpy
 import shutil
 import sys
+import warnings
 
 sys.path.insert(0, "/opt/salts")
 import pandas as pd  # noqa: E402
@@ -25,6 +26,8 @@ out = f"/tmp/salts-out/{project}"
 os.chdir(home)
 sys.path.insert(0, home)
 
+# Each warning once: one raised per row of a loop would bury the error that matters.
+warnings.simplefilter("once")
 ns = runpy.run_path("pipeline.py", run_name="__main__")
 outputs = ns.get("outputs", {})
 if not isinstance(outputs, dict):
@@ -45,8 +48,9 @@ for title, value in outputs.items():
     name = str(title).strip()[:100]
     if not name:
         sys.exit("Every output needs a tab name.")
-    if name.endswith(salts.DATA_SUFFIX) or name == "About":
-        sys.exit(f"{name!r} is a name the sheet keeps for itself; name the output something else.")
+    # Only a real clash is refused: the About tab, or the data tab of an uploaded file.
+    if name == "About" or any(name == t[0] for t in tabs):
+        sys.exit(f"{name!r} is already a tab (the About tab or an uploaded file's data tab); name the output something else.")
     df = tab.df
     # An index that only numbers the rows (as after sorting or filtering) is no data; a named
     # one, or one of labels, is: a pivot's rows.
