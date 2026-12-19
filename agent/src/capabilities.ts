@@ -416,7 +416,7 @@ export const CAPABILITIES: Capability[] = [
     flag: "cap_google_calendar",
     label: "Google Calendar",
     summary:
-      "Connect your Google Calendar so the agent can see your schedule and add, move or cancel events for you.",
+      "Connect your Google Calendar to let your agent see your schedule and add, move or cancel events for you.",
     note: "Anyone who can chat with this agent can read and change the connected calendar.",
     instructions: GOOGLE_CALENDAR_INSTRUCTIONS,
     tools: [
@@ -433,7 +433,7 @@ export const CAPABILITIES: Capability[] = [
     flag: "cap_google_sheets",
     label: "Google Sheets",
     summary:
-      "Connect Google Sheets so that your agent can create spreadsheets, analyse your data and keep the results up to date.",
+      "Connect Google Sheets to let your agent create spreadsheets, analyse your data and keep the results up to date.",
     note: "Anyone who can chat with this agent can read and change the sheets it makes. Sandbox time comes from your account's monthly minutes, shared by all your agents.",
     // The connection and the sandbox's status come first; its tools follow.
     preview: true,
