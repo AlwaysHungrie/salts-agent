@@ -572,7 +572,9 @@ that fails stops the container and refuses the call, so an empty workspace is ne
 over the backup; the image has no `/workspace`, as overlayfs will not swap a directory from
 an image layer); runs each
 command under `sandbox_run_seconds`; and stops the container after `sandbox_idle_seconds`
-of quiet (a DO alarm), charging the awake time to the account's pool. A container the
+of quiet (a DO alarm), charging the awake time to the account's pool. A project run and a
+delete stop it as soon as they have read what they need: measured on staging, a start with
+restore takes about a second, while the idle window was about 80% of the time charged. A container the
 platform stopped on its own is charged only up to its idle window plus a safety margin.
 Deleting an agent wipes its sandbox and saved workspace.
 

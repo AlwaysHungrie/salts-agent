@@ -43,11 +43,13 @@ function fakeLife(
 ) {
   const wrote: Wrote[] = [];
   const execs: string[][] = [];
+  const events: string[] = [];
   const life = {
     writeFile: async (owner: string, path: string, content: unknown) => {
       wrote.push({ owner, path, content });
       return { ok: true as const };
     },
+    stop: async () => void events.push("stop"),
     exec: async (_owner: string, argv: string[]) => {
       execs.push(argv);
       return {
@@ -60,7 +62,7 @@ function fakeLife(
         ? { ok: true as const, text: opts.outputs![path] }
         : { ok: false as const, error: `missing ${path}` },
   } as unknown as SandboxLifecycle<number>;
-  return { life, wrote, execs };
+  return { life, wrote, execs, events };
 }
 
 function fakeSheets(over: Partial<ProjectSheets> = {}) {
@@ -273,6 +275,24 @@ describe("running a project", () => {
     expect(svc.list()[0].sheet).toMatchObject({ run: "run-1", state: "updating" });
   });
 
+  it("turns the sandbox off once a run is read, before queueing the sheet write", async () => {
+    const f = fakeLife({ outputs: OUTPUTS });
+    const { svc, sent } = service(f.life);
+    await svc.create("me@x.com", "Sales", "tok");
+    await svc.run("me@x.com", "Sales");
+    expect(f.events).toEqual(["stop"]);
+    expect(sent).toHaveLength(1);
+  });
+
+  it("turns the sandbox off after a failed run too", async () => {
+    const f = fakeLife({ exec: () => ({ exitCode: 1, stdout: "", stderr: "boom" }) });
+    const { svc, sent } = service(f.life);
+    await svc.create("me@x.com", "Sales", "tok");
+    expect(await svc.run("me@x.com", "Sales")).toMatchObject({ ok: false });
+    expect(f.events).toEqual(["stop"]);
+    expect(sent).toEqual([]);
+  });
+
   it("opens the sheet on an About tab saying what each tab shows", async () => {
     const { svc, staged } = service(fakeLife({ outputs: OUTPUTS }).life);
     await svc.create("me@x.com", "Sales", "tok");
@@ -398,6 +418,7 @@ describe("running a project", () => {
     });
     expect(s.trashed).toEqual(["sheet-1"]);
     expect(f.execs).toEqual([["rm", "-rf", "/workspace/sales"]]);
+    expect(f.events).toEqual(["stop"]);
     expect(svc.list()).toEqual([]);
     expect(staged.size).toBe(0);
     expect(await svc.delete("me@x.com", "Sales", "tok")).toMatchObject({ ok: false });

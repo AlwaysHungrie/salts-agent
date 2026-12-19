@@ -116,7 +116,7 @@ After you switch it on, click **Connect** and sign in with your Google account. 
 
 Under the connection you'll see your **Sandbox**:
 
-- **Active** or **Inactive** shows whether the sandbox is working right now. It turns on when your agent needs it, and turns off a few minutes after it finishes.
+- **Active** or **Inactive** shows whether the sandbox is working right now. It turns on when your agent needs it, and turns off as soon as your agent has run its steps. Turning back on takes about a second.
 - The bar fills up as your account uses its sandbox time, and the line under it shows what you have left this month. All of your agents share the same monthly time, and it starts over on the first of each month.
 
 Change your data by asking your agent rather than editing the sheet. The next time your agent runs the project, it replaces what you typed in its tabs.

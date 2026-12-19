@@ -327,6 +327,9 @@ export class ProjectService<R> {
     if (!found) return noProject(project);
     const { maxOutputCells, previewRows } = await this.deps.limits();
     const read = await this.readRun(owner, found.slug, maxOutputCells);
+    // Everything a run needs from the sandbox is read by now, so it turns off: on Cloudflare a
+    // restart with restore takes about a second, while staying up costs the idle window.
+    await this.deps.life.stop();
     if (!read.ok) return read;
     const { ran, manifest, tabs } = read;
     const ranAt = this.deps.now();
@@ -438,6 +441,7 @@ export class ProjectService<R> {
       return refusal(err);
     }
     const removed = await this.deps.life.exec(owner, ["rm", "-rf", `/workspace/${found.slug}`]);
+    await this.deps.life.stop();
     if (!removed.ok) return removed;
     if (removed.exitCode !== 0) {
       return { ok: false, error: `Could not remove the project's files: ${removed.stderr.trim()}` };
