@@ -327,6 +327,20 @@ export const AGENT_DIRECTORY_MIGRATIONS: readonly Migration[] = [
       }
     },
   },
+  {
+    name: "sandbox usage",
+    up: (sql) => {
+      // Each account's Analyst Sandbox time per calendar month, every agent's added together.
+      sql.exec(
+        `CREATE TABLE IF NOT EXISTS sandbox_usage (
+           email TEXT NOT NULL,
+           month TEXT NOT NULL,
+           ms INTEGER NOT NULL DEFAULT 0,
+           PRIMARY KEY (email, month)
+         )`
+      );
+    },
+  },
 ];
 
 export function migrateMembership(storage: DurableObjectStorage) {

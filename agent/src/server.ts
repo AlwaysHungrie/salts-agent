@@ -7,6 +7,7 @@ import { handleAgents } from "./routes/agents";
 import { handleFleets } from "./routes/fleets";
 import { ROUTE_INDEX } from "./routes/index-page";
 import { handleGoogleOauthCallback } from "./routes/google-calendar";
+import { handleGoogleSheetsOauthCallback } from "./routes/google-sheets";
 import { handleClientMetadata, handleOauthCallback } from "./routes/mcp-oauth";
 import { handleSaltsBrowser, handleSaltsMachine } from "./routes/salts";
 import { handleSearxngMcp, handleSearxngUrl } from "./routes/searxng";
@@ -130,6 +131,15 @@ async function unauthenticatedRoute(
   }
   if (first === "api" && second === "google" && third === "oauth" && segments[3] === "callback") {
     return await handleGoogleOauthCallback(url, env);
+  }
+  if (
+    first === "api" &&
+    second === "google" &&
+    third === "sheets" &&
+    segments[3] === "oauth" &&
+    segments[4] === "callback"
+  ) {
+    return await handleGoogleSheetsOauthCallback(url, env);
   }
   if (first === "oauth" && second === "client.json" && !third && request.method === "GET") {
     return handleClientMetadata(url);

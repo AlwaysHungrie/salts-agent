@@ -356,6 +356,29 @@ export const SESSION_REGISTRY_MIGRATIONS: readonly Migration[] = [
       }
     },
   },
+  {
+    name: "google sheets",
+    up: (sql) => {
+      addColumnIfMissing(sql, "config", `cap_google_sheets INTEGER NOT NULL DEFAULT 0`);
+      // The user's own Google account for the sheets this agent makes: its tokens in their
+      // own table, out of reach of a `config` patch, as Calendar's are.
+      sql.exec(
+        `CREATE TABLE IF NOT EXISTS google_sheets (
+           id INTEGER PRIMARY KEY CHECK (id = 1),
+           email TEXT NOT NULL DEFAULT '',
+           access_token TEXT NOT NULL DEFAULT '',
+           refresh_token TEXT NOT NULL DEFAULT '',
+           expires_at INTEGER NOT NULL DEFAULT 0,
+           scope TEXT NOT NULL DEFAULT '',
+           state TEXT NOT NULL DEFAULT '',
+           verifier TEXT NOT NULL DEFAULT '',
+           return_to TEXT NOT NULL DEFAULT '',
+           last_error TEXT NOT NULL DEFAULT '',
+           connected_at INTEGER NOT NULL DEFAULT 0
+         )`
+      );
+    },
+  },
 ];
 
 /** Retired menu models, each with its Zero Data Retention replacement, by config column. */

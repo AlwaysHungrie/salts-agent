@@ -16,6 +16,7 @@ There are several ways to start over, from simply starting a new conversation to
 | Stop your agent answering on WhatsApp | Switch off **WhatsApp** in **Settings**. |
 | Disconnect an app | Click **Disconnect** on its card under **MCP servers** in **Capabilities**, or delete the card. |
 | Disconnect Google Calendar | Click **Disconnect** under **Google Calendar** in **Capabilities**. |
+| Disconnect Google Sheets | Click **Disconnect** under **Google Sheets** in **Capabilities**. |
 | Remove everything your agent remembers | Delete the agent. There is not yet a way to clear its memory on its own. |
 | Delete everything in one agent | Delete the agent, as described below. |
 | Delete your Salts account | Deactivate your account, as described below. |
@@ -26,7 +27,7 @@ There are several ways to start over, from simply starting a new conversation to
 2. Find the agent in your list and click the **×** at the end of its row. On a computer, it shows up when you point at the row.
 3. Type the agent's name exactly as it is shown, and click **Delete**.
 
-This deletes every conversation, file, memory, setting and app connection in the agent, and your Telegram bot stops answering. If the agent was connected to Google Calendar, its access to your Google account is removed too. It cannot be undone.
+This deletes every conversation, file, memory, setting and app connection in the agent, and your Telegram bot stops answering. If the agent was connected to Google Calendar or Google Sheets, its access to your Google account is removed too. It cannot be undone.
 
 Only the person who created an agent can delete it. People you added under **Manage access** cannot, and neither can the users of a fleet agent. Deleting an agent frees up a place in your account's agent limit, so you can create a new one straight away.
 

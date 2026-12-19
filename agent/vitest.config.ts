@@ -70,6 +70,9 @@ export default defineConfig({
           // The Google Calendar capability's OAuth client (test/google-calendar.test.ts).
           GOOGLE_CLIENT_ID: "google-client.apps.googleusercontent.com",
           GOOGLE_CLIENT_SECRET: "google-secret",
+          // The Google Sheets capability's own OAuth client (test/google-sheets.test.ts).
+          GOOGLE_SHEETS_CLIENT_ID: "sheets-client.apps.googleusercontent.com",
+          GOOGLE_SHEETS_CLIENT_SECRET: "sheets-secret",
           // Every network's chain is the stand-in in the mock, which the payment tests
           // load transactions into. The tests set where payments go.
           PAYMENT_RPC: Object.fromEntries(

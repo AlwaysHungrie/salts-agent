@@ -2,7 +2,7 @@
 title: What your agent can do
 section: Using your agent
 order: 1
-summary: Every capability on the Capabilities page, such as web search, YouTube summaries, files, images, voice notes, reminders, memory, lists, Google Calendar and a wallet, what each one does and how to use it.
+summary: Every capability on the Capabilities page, such as web search, YouTube summaries, files, images, voice notes, reminders, memory, lists, Google Calendar, Google Sheets and a wallet, what each one does and how to use it.
 featured: true
 ---
 
@@ -95,6 +95,19 @@ After you switch it on, click **Connect** and sign in with your Google account. 
 Your agent checks with you before it deletes an event or sends invitations to other people, unless you already asked for exactly that. When it adds or changes an event with guests, it does not email them unless you ask it to.
 
 Anyone who can talk to your agent can read and change your calendar. If your agent is used by other people, keep this switched off. To stop your agent using your calendar, click **Disconnect**. That also removes your agent's access from your Google account.
+
+## Google Sheets
+
+Google Sheets is where your agent will analyse your files. It works on them in Python in its own **Analyst Sandbox**, and puts the results in a Google Sheet in your own Google Drive. The analysis itself is still being built. For now, you can connect your Google account and see your sandbox time.
+
+After you switch it on, click **Connect** and sign in with your Google account. Google asks you to let the agent see, create and change the files it makes in your Drive. It can't open anything else in your Drive. Google then brings you back to the Capabilities page, which shows the account that is connected.
+
+Under the connection you'll see your **Analyst Sandbox**:
+
+- **Running** or **Sleeping** shows whether the sandbox is working right now. It wakes up when your agent needs it, and goes back to sleep a few minutes after it finishes.
+- **Time left this month** shows how much sandbox time your account has left. All of your agents share the same monthly time, and it starts over on the first of each month.
+
+Anyone who can talk to your agent can read and change the sheets it makes. To stop your agent using your Google account, click **Disconnect**. That also removes your agent's access from your Google account.
 
 ## Wallet
 

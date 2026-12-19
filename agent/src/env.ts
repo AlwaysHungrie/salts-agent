@@ -42,6 +42,14 @@ export type Env = {
    */
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_CLIENT_SECRET?: string;
+  /**
+   * The Google Cloud OAuth client the Google Sheets capability connects through (scope
+   * `drive.file`), apart from Calendar's so its consent screen is untouched. Its
+   * authorized redirect URI is `<this Worker>/api/google/sheets/oauth/callback`.
+   * Unset, the capability cannot be connected.
+   */
+  GOOGLE_SHEETS_CLIENT_ID?: string;
+  GOOGLE_SHEETS_CLIENT_SECRET?: string;
   /** Cloudflare Email Service binding (src/email.ts). Unset, no email can be sent. */
   EMAIL?: SendEmail;
   /** The address every email is sent from; its domain is onboarded for sending. */

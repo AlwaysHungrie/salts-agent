@@ -60,6 +60,7 @@ export function deactivateAccount(
     storage.sql.exec(`DELETE FROM account_limits WHERE email = ?`, who);
     storage.sql.exec(`DELETE FROM business_requests WHERE email = ?`, who);
     storage.sql.exec(`DELETE FROM message_balances WHERE email = ?`, who);
+    storage.sql.exec(`DELETE FROM sandbox_usage WHERE email = ?`, who);
     return { blockers: [] };
   });
 }

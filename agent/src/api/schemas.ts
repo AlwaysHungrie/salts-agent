@@ -12,6 +12,7 @@ import type {
   SessionPage,
   SessionRow,
   GoogleCalendarView,
+  GoogleSheetsView,
   UserList,
 } from "../registry";
 import type { publicAttachment } from "../session/files";
@@ -85,6 +86,7 @@ export const ConfigSchema = z
     cap_youtube: flag,
     cap_user_lists: flag,
     cap_google_calendar: flag,
+    cap_google_sheets: flag,
     openrouter_api_key: z.string(),
     openrouter_key_id: z.string(),
     brave_api_key: z.string(),
@@ -335,6 +337,18 @@ export const GoogleCalendarSchema = z
   })
   .openapi("GoogleCalendarConnection");
 pin<Same<z.infer<typeof GoogleCalendarSchema>, GoogleCalendarView>>();
+
+export const GoogleSheetsSchema = z
+  .object({
+    connected: z.boolean(),
+    email: z.string().openapi({ description: "The connected Google account." }),
+    last_error: z
+      .string()
+      .openapi({ description: "Why the connection last failed; empty when it works." }),
+    connected_at: z.number(),
+  })
+  .openapi("GoogleSheetsConnection");
+pin<Same<z.infer<typeof GoogleSheetsSchema>, GoogleSheetsView>>();
 
 export const UserListSchema = z
   .object({

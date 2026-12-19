@@ -38,6 +38,15 @@ import {
   refreshGoogleCalendar,
   updateGoogleCalendar,
 } from "./google-calendar";
+import {
+  clearedGoogleSheets,
+  type GoogleSheetsRow,
+  type GoogleSheetsView,
+  googleSheetsView,
+  readGoogleSheets,
+  refreshGoogleSheets,
+  updateGoogleSheets,
+} from "./google-sheets";
 import { forget, recall, remember } from "./memories";
 import { SESSION_REGISTRY_MIGRATIONS } from "./session-registry-schema";
 import {
@@ -71,6 +80,8 @@ export class SessionRegistry extends DurableObject {
   private refreshing = new Map<string, Promise<McpServerRow | undefined>>();
   /** The Google Calendar refresh in flight, so two tool calls in one turn share it. */
   private calendarRefresh: Promise<GoogleCalendarRow> | undefined;
+  /** The Google Sheets refresh in flight, shared the same way. */
+  private sheetsRefresh: Promise<GoogleSheetsRow> | undefined;
 
   /** Apply this agent's migration ladder once per object lifetime. */
   private ensureSchema() {
@@ -536,6 +547,92 @@ export class SessionRegistry extends DurableObject {
     if (!fresh.access_token) return { error: fresh.last_error || "Google Calendar is not connected." };
     if (fresh.last_error) {
       return { error: `Google Calendar could not refresh access: ${fresh.last_error}` };
+    }
+    return { token: fresh.access_token };
+  }
+
+  /** The Google Sheets connection as the browser may see it: no tokens. */
+  googleSheets(): GoogleSheetsView {
+    this.ensureSchema();
+    return googleSheetsView(readGoogleSheets(this.ctx.storage));
+  }
+
+  /** Park an authorization in flight; an existing connection keeps working until it lands. */
+  beginGoogleSheets(state: string, verifier: string, returnTo: string) {
+    this.ensureSchema();
+    updateGoogleSheets(this.ctx.storage, { state, verifier, return_to: returnTo, last_error: "" });
+  }
+
+  /** The in-flight authorization a callback's state names, or undefined for a stale one. */
+  googleSheetsPending(state: string): { verifier: string; return_to: string } | undefined {
+    this.ensureSchema();
+    const row = readGoogleSheets(this.ctx.storage);
+    if (!state || row.state !== state) return undefined;
+    return { verifier: row.verifier, return_to: row.return_to };
+  }
+
+  /** The callback's outcome: the new tokens, or (with `error`) why there are none. */
+  finishGoogleSheets(
+    outcome:
+      | { error: string }
+      | Pick<GoogleSheetsRow, "email" | "access_token" | "refresh_token" | "expires_at" | "scope">
+  ): GoogleSheetsView {
+    this.ensureSchema();
+    const done = { state: "", verifier: "", return_to: "" };
+    const row =
+      "error" in outcome
+        ? updateGoogleSheets(this.ctx.storage, { ...done, last_error: outcome.error })
+        : updateGoogleSheets(this.ctx.storage, {
+            ...outcome,
+            ...done,
+            last_error: "",
+            connected_at: Date.now(),
+          });
+    return googleSheetsView(row);
+  }
+
+  /** Forget the connection. Returns the token it held, for the caller to revoke at Google. */
+  disconnectGoogleSheets(): string {
+    this.ensureSchema();
+    const row = readGoogleSheets(this.ctx.storage);
+    updateGoogleSheets(this.ctx.storage, clearedGoogleSheets());
+    return row.refresh_token || row.access_token;
+  }
+
+  /**
+   * A working Google Sheets access token, refreshed when spent (or `force`d, after a
+   * 401), or the reason there is none, in words the model can pass on. Only the Worker
+   * calls this; the token never reaches a response.
+   */
+  async googleSheetsToken(force = false): Promise<{ token: string } | { error: string }> {
+    this.ensureSchema();
+    const row = readGoogleSheets(this.ctx.storage);
+    if (!row.access_token && !row.refresh_token) {
+      return {
+        error:
+          row.last_error ||
+          "Google Sheets is not connected. Ask the user to connect it on this agent's Capabilities page.",
+      };
+    }
+    const spent = row.expires_at > 0 && row.expires_at - Date.now() < 60_000;
+    if (!row.refresh_token) {
+      return row.access_token && !spent
+        ? { token: row.access_token }
+        : { error: "The Google Sheets connection has expired. Ask the user to connect it again." };
+    }
+    if (!force && !spent && row.access_token) return { token: row.access_token };
+    const env = this.env as Env;
+    if (!env.GOOGLE_SHEETS_CLIENT_ID || !env.GOOGLE_SHEETS_CLIENT_SECRET) {
+      return { error: "Google Sheets is not set up on this deployment." };
+    }
+    this.sheetsRefresh ??= refreshGoogleSheets(this.ctx.storage, row, {
+      id: env.GOOGLE_SHEETS_CLIENT_ID,
+      secret: env.GOOGLE_SHEETS_CLIENT_SECRET,
+    }).finally(() => (this.sheetsRefresh = undefined));
+    const fresh = await this.sheetsRefresh;
+    if (!fresh.access_token) return { error: fresh.last_error || "Google Sheets is not connected." };
+    if (fresh.last_error) {
+      return { error: `Google Sheets could not refresh access: ${fresh.last_error}` };
     }
     return { token: fresh.access_token };
   }

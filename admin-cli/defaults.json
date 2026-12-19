@@ -89,7 +89,8 @@
     "cap_wallet": 0,
     "cap_youtube": 0,
     "cap_user_lists": 0,
-    "cap_google_calendar": 0
+    "cap_google_calendar": 0,
+    "cap_google_sheets": 0
   },
   "mcp_catalog": [
     {

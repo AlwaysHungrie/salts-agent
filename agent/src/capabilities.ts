@@ -53,7 +53,8 @@ export type CapabilityId =
   | "wallet"
   | "youtube"
   | "user_lists"
-  | "google_calendar";
+  | "google_calendar"
+  | "google_sheets";
 
 /** A credential or endpoint the user fills in on the capabilities page. */
 export type CapabilityField = {
@@ -425,6 +426,18 @@ export const CAPABILITIES: Capability[] = [
       "update_calendar_event",
       "delete_calendar_event",
     ],
+    fields: [],
+  },
+  {
+    id: "google_sheets",
+    flag: "cap_google_sheets",
+    label: "Google Sheets",
+    summary:
+      "Connect Google Sheets so that your agent can create spreadsheets, analyse your data and keep the results up to date.",
+    note: "Anyone who can chat with this agent can read and change the sheets it makes. Sandbox time comes from your account's monthly minutes, shared by all your agents.",
+    // The connection and the sandbox's status come first; its tools follow.
+    preview: true,
+    tools: [],
     fields: [],
   },
   {

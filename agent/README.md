@@ -544,6 +544,23 @@ redirect lands on `GET /api/google/oauth/callback`, outside the identity gate (t
 parked on the agent is the proof), and goes back to `return_to` with `gcal_connected` or
 `gcal_error`.
 
+**Google Sheets** (`cap_google_sheets`, a preview: switchable, but its tools are not built
+yet, so the model is never told of it) connects the user's own Google account per agent
+with the single scope `drive.file` (non-sensitive: only files the app created). It has its
+**own** OAuth client so the Calendar consent screen is never touched: a **Web application**
+client with the Drive and Sheets APIs enabled, authorized redirect URI
+`https://<worker>/api/google/sheets/oauth/callback` (plus `http://localhost:8788/...` for
+`wrangler dev`), set as `GOOGLE_SHEETS_CLIENT_ID` and `GOOGLE_SHEETS_CLIENT_SECRET`. The
+connected address is read from Drive's `about` endpoint. Tokens live in the registry's
+`google_sheets` table and refresh as Calendar's do. Routes mirror Calendar's under
+`/api/agents/:id/google-sheets` (`gsheets_connected` / `gsheets_error` on the way back), and
+`GET` also returns the agent's **Analyst Sandbox**: `state` (`running` / `sleeping`), the
+owner account's `used_minutes` this month, `quota_minutes` (`sandbox_quota_minutes`) and
+`resets_at` (midnight UTC on the first of next month). Sandbox time is one pool per account,
+kept in the directory's `sandbox_usage` table by account and month, so every agent an
+account owns draws from the same minutes. The sandbox limits are the `sandbox_quota_minutes`,
+`sandbox_idle_seconds`, `sandbox_run_seconds` and `sandbox_instance` deployment settings.
+
 **Tool capabilities** hand the model functions it may call. A turn runs up to `max_tool_rounds`
 tool rounds (a deployment setting) — call, run, feed the results back — before it must answer, on both the streaming
 and non-streaming paths. **Input capabilities** change what a turn may carry in: images

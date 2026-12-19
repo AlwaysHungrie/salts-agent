@@ -9,6 +9,7 @@ import {
 } from "@/components/CapabilitySection";
 import { ChainWallet } from "@/components/ChainWallet";
 import { GoogleCalendar } from "@/components/GoogleCalendar";
+import { GoogleSheets } from "@/components/GoogleSheets";
 import { McpServers } from "@/components/McpServers";
 import { SaltsToolsInfo } from "@/components/SaltsToolsInfo";
 import type { Capability, Config, ModelOption } from "@/lib/agent";
@@ -258,6 +259,9 @@ export default function Capabilities({
                 )}
                 {capability.id === "google_calendar" && (
                   <GoogleCalendar agentId={agentId} />
+                )}
+                {capability.id === "google_sheets" && (
+                  <GoogleSheets agentId={agentId} />
                 )}
               </CapabilitySection>
             ))}

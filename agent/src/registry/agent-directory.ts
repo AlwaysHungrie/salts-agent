@@ -21,6 +21,7 @@ import {
   unmeasuredAgents,
   userDetail,
 } from "./directory-accounts";
+import { addSandboxUsage, sandboxUsedMs } from "./directory-sandbox";
 import {
   createAgent,
   getAgent,
@@ -322,6 +323,18 @@ export class AgentDirectory extends DurableObject {
   getAgentLimit(email: string): number {
     this.ensureSchema();
     return getAgentLimit(this.ctx.storage, email);
+  }
+
+  /** The account's Analyst Sandbox time this month (or `month`), in milliseconds. */
+  sandboxUsedMs(email: string, month?: string): number {
+    this.ensureSchema();
+    return sandboxUsedMs(this.ctx.storage, email, month);
+  }
+
+  /** Add awake time to the account's sandbox pool; returns this month's new total. */
+  addSandboxUsage(email: string, ms: number, month?: string): number {
+    this.ensureSchema();
+    return addSandboxUsage(this.ctx.storage, email, ms, month);
   }
 
   /** Set `email`'s agent ceiling. A business account is just a row here; owner route only. */

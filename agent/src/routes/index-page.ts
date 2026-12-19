@@ -11,6 +11,8 @@ export const ROUTE_INDEX = {
     mcp: "GET|POST /api/agents/:agentId/mcp, PATCH|DELETE .../mcp/:id, POST .../mcp/:id/{connect,disconnect,refresh}",
     google_calendar:
       "GET /api/agents/:agentId/google-calendar, POST .../google-calendar/{connect,disconnect}",
+    google_sheets:
+      "GET /api/agents/:agentId/google-sheets, POST .../google-sheets/{connect,disconnect}",
     sessions: "GET|POST /api/agents/:agentId/sessions  (GET: ?limit&cursor)",
     session: "PATCH|DELETE /api/sessions/:sessionId",
     fork: "POST /api/sessions/:sessionId/fork  { count }",
