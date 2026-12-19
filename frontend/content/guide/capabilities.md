@@ -98,14 +98,14 @@ Anyone who can talk to your agent can read and change your calendar. If your age
 
 ## Google Sheets
 
-Google Sheets is where your agent will analyse your files. It works on them in Python in its own **Analyst Sandbox**, and puts the results in a Google Sheet in your own Google Drive. The analysis itself is still being built. For now, you can connect your Google account and see your sandbox time.
+Google Sheets is where your agent will analyse your files. It works on them in its own **sandbox**, and puts the results in a Google Sheet in your own Google Drive. The analysis itself is still being built. For now, you can connect your Google account and see your sandbox time.
 
 After you switch it on, click **Connect** and sign in with your Google account. Google asks you to let the agent see, create and change the files it makes in your Drive. It can't open anything else in your Drive. Google then brings you back to the Capabilities page, which shows the account that is connected.
 
-Under the connection you'll see your **Analyst Sandbox**:
+Under the connection you'll see your **Sandbox**:
 
-- **Running** or **Sleeping** shows whether the sandbox is working right now. It wakes up when your agent needs it, and goes back to sleep a few minutes after it finishes.
-- **Time left this month** shows how much sandbox time your account has left. All of your agents share the same monthly time, and it starts over on the first of each month.
+- **Active** or **Inactive** shows whether the sandbox is working right now. It turns on when your agent needs it, and turns off a few minutes after it finishes.
+- The bar fills up as your account uses its sandbox time, and the time beside it is what you have left this month. All of your agents share the same monthly time, and it starts over on the first of each month.
 
 Anyone who can talk to your agent can read and change the sheets it makes. To stop your agent using your Google account, click **Disconnect**. That also removes your agent's access from your Google account.
 

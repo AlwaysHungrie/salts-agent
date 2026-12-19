@@ -479,7 +479,7 @@ export function CapabilitySection({
 
           {capability.note && (
             <p
-              className={`text-xs leading-[1.33] ${tint ? "text-muted" : "text-faint"}`}
+              className={`whitespace-pre-line text-xs leading-[1.33] ${tint ? "text-muted" : "text-faint"}`}
             >
               {capability.note}
             </p>
