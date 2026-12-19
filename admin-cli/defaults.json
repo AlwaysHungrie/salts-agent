@@ -48,6 +48,10 @@
   "max_session_page": 200,
   "max_icon_bytes": 20000,
   "compact_after_tokens": 100000,
+  "sandbox_quota_minutes": 600,
+  "sandbox_idle_seconds": 180,
+  "sandbox_run_seconds": 300,
+  "sandbox_instance": "basic",
 
   "models": [
     { "id": "deepseek/deepseek-v4-flash", "label": "DeepSeek V4 Flash (ds)", "vision": false },

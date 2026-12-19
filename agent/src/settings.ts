@@ -59,6 +59,18 @@ export const CHOICE_FIELD_KEYS = [
   "youtube_model",
 ] as const;
 
+/** Cloudflare Containers instance types, smallest first. */
+export const SANDBOX_INSTANCES = [
+  "lite",
+  "basic",
+  "standard-1",
+  "standard-2",
+  "standard-3",
+  "standard-4",
+] as const;
+
+export type SandboxInstance = (typeof SANDBOX_INSTANCES)[number];
+
 /** One WhatsApp for Business message pack: `messages` agent replies for `price_usd`. */
 export type MessagePack = { messages: number; price_usd: number };
 
@@ -158,6 +170,17 @@ export type DeploymentSettings = {
    * never automatically; `!compact` still works).
    */
   compact_after_tokens: number;
+  /**
+   * Minutes one account's sandbox container may be awake per calendar month, the idle
+   * window after each use included (0 = no sandbox).
+   */
+  sandbox_quota_minutes: number;
+  /** Seconds a sandbox container stays awake after its last use before it is stopped. */
+  sandbox_idle_seconds: number;
+  /** Seconds one command in a sandbox may run before it is stopped. */
+  sandbox_run_seconds: number;
+  /** The container size every sandbox starts on: one of `SANDBOX_INSTANCES`. */
+  sandbox_instance: SandboxInstance;
 
   /* ---- soft defaults ---- */
 
@@ -310,6 +333,20 @@ export const SETTINGS_FIELDS: readonly SettingsField[] = [
     10_000_000,
     "prompt tokens past which older messages are summarised; 0 never auto-compacts"
   ),
+  INT(
+    "sandbox_quota_minutes",
+    0,
+    44_640,
+    "minutes one account's sandbox may be awake a month, idle time included; 0 = none"
+  ),
+  INT("sandbox_idle_seconds", 30, 3600, "seconds a sandbox stays awake after its last use"),
+  INT("sandbox_run_seconds", 10, 3600, "seconds one sandbox command may run before it is stopped"),
+  {
+    key: "sandbox_instance",
+    kind: "string",
+    doc: `container size every sandbox starts on: ${SANDBOX_INSTANCES.join(", ")}`,
+    group: "limit",
+  },
 
   {
     key: "models",
@@ -608,6 +645,13 @@ export function validateSettingsPatch(input: unknown, current: StoredSettings): 
       case "system_prompt": {
         if (typeof value !== "string") throw new SettingsError(`${key} must be a string`);
         next.system_prompt = value;
+        break;
+      }
+      case "sandbox_instance": {
+        if (!(SANDBOX_INSTANCES as readonly unknown[]).includes(value)) {
+          throw new SettingsError(`${key} must be one of: ${SANDBOX_INSTANCES.join(", ")}`);
+        }
+        next.sandbox_instance = value as SandboxInstance;
         break;
       }
       default: {

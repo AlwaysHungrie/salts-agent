@@ -110,6 +110,25 @@ describe("validating a patch", () => {
     expect(() => validateSettingsPatch({ max_tool_rounds: 1.5 }, {})).toThrow(/whole number/);
   });
 
+  it("takes a sandbox size Cloudflare offers and refuses any other", () => {
+    expect(validateSettingsPatch({ sandbox_instance: "standard-1" }, {})).toEqual({
+      sandbox_instance: "standard-1",
+    });
+    expect(() => validateSettingsPatch({ sandbox_instance: "huge" }, {})).toThrow(
+      /sandbox_instance must be one of: lite, basic/
+    );
+    expect(() => validateSettingsPatch({ sandbox_instance: 2 }, {})).toThrow(SettingsError);
+  });
+
+  it("lets the sandbox quota be zero but keeps the timeouts above their floors", () => {
+    // Zero quota turns sandboxes off; a zero idle or run timeout would stop every command.
+    expect(validateSettingsPatch({ sandbox_quota_minutes: 0 }, {})).toEqual({
+      sandbox_quota_minutes: 0,
+    });
+    expect(() => validateSettingsPatch({ sandbox_idle_seconds: 0 }, {})).toThrow(/whole number/);
+    expect(() => validateSettingsPatch({ sandbox_run_seconds: 5 }, {})).toThrow(/whole number/);
+  });
+
   it("merges into the document already stored", () => {
     const first = validateSettingsPatch({ max_sessions: 4 }, {});
     const second = validateSettingsPatch({ max_members: 9 }, first);
