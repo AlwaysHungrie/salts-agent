@@ -607,10 +607,12 @@ project records where its sheet stands (updating, up to date, or the last failur
 `list_projects` and `read_output` tell the model. Each environment needs its queue:
 `wrangler queues create salt-agent-sheet-updates` (and `-staging`).
 
-The sheet reads like one built by hand. An About tab comes first: last run (in the
-agent's `time_zone`, UTC when unset), the pipeline's `findings` (3 to 5 plain sentences,
-each naming its tab, computed in pandas so they stay true on a rerun), then each tab with
-what it shows and its numbered steps. Next, a `<sheet> (data)` tab for every sheet of every file in `data/`, written
+The sheet reads like one built by hand. An About tab comes first, laid out as a page
+(gridlines off, a 180px label column and a 640px wrapped text column, the title at 18pt,
+section rows shaded, the explanation in grey last; `aboutTab` marks each row's style and
+`sheet-writer.ts` applies it): last run (in the agent's `time_zone`, UTC when unset), the
+pipeline's `findings` (3 to 5 plain sentences, each naming its tab, computed in pandas so
+they stay true on a rerun), then each tab with what it shows and its numbered steps. Next, a `<sheet> (data)` tab for every sheet of every file in `data/`, written
 by the runner whatever the pipeline does. Then the pipeline's outputs, computed in pandas
 and written as values. `sandbox/salts.py` (on the image at `/opt/salts`) gives pipelines
 `raw()` (a data tab's table) and `Tab(df, about, formats, steps, notes)`: what a tab

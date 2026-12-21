@@ -1,6 +1,7 @@
 import type { SandboxLifecycle, SandboxRefusal } from "./lifecycle";
 import {
   type ColumnFormat,
+  type RowStyle,
   type OutputTab,
   type TabKind,
   SheetsUnauthorized,
@@ -133,24 +134,34 @@ export function aboutTab(
   findings: string[],
   tabs: { title: string; about: string; steps?: string[] }[]
 ): OutputTab {
-  const cells: unknown[][] = [
-    [name, ""],
-    ["Last run", runTime(ranAt, timeZone)],
+  const cells: unknown[][] = [];
+  const styles: (RowStyle | null)[] = [];
+  const add = (row: unknown[], style: RowStyle | null = null) => {
+    cells.push(row);
+    styles.push(style);
+  };
+  add([name, ""], "title");
+  add(["Last run", runTime(ranAt, timeZone)]);
+  if (findings.length) {
+    add(["", ""]);
+    add(["What we found", ""], "section");
+    findings.forEach((f, i) => add([`${i + 1}.`, f]));
+  }
+  add(["", ""]);
+  add(["Tab", "What it shows, and how it is worked out"], "section");
+  for (const t of tabs) {
+    const steps = (t.steps ?? []).map((step, i) => `${i + 1}. ${step}`);
+    add([t.title, [t.about || "—", ...steps].join("\n")]);
+  }
+  add(["", ""]);
+  add(
     [
       "How this works",
       "Your agent builds every tab from your files with a Python pipeline. To change something, ask the agent: edits made here are replaced on the next run.",
     ],
-  ];
-  if (findings.length) {
-    cells.push(["", ""], ["What we found", ""]);
-    findings.forEach((f, i) => cells.push([`${i + 1}.`, f]));
-  }
-  cells.push(["", ""], ["Tab", "What it shows, and how it is worked out"]);
-  for (const t of tabs) {
-    const steps = (t.steps ?? []).map((step, i) => `${i + 1}. ${step}`);
-    cells.push([t.title, [t.about || "—", ...steps].join("\n")]);
-  }
-  return { title: ABOUT, cells, kind: "about", formats: [null, null] };
+    "muted"
+  );
+  return { title: ABOUT, cells, kind: "about", formats: [null, null], styles };
 }
 
 export const ABOUT = "About";

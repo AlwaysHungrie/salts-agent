@@ -309,7 +309,7 @@ describe("running a project", () => {
       "Orders (data)",
       "Raw data from orders.csv, as uploaded. 2 rows.",
     ]);
-    expect(about.cells.at(-1)).toEqual([
+    expect(about.cells.at(-3)).toEqual([
       "By region",
       "Sales per region\n1. Take every order.\n2. Add up Sales for each Region.",
     ]);
@@ -494,11 +494,34 @@ describe("helpers", () => {
     expect(cellValue("-5")).toBe("-5");
   });
 
+  it("styles the About tab's rows: title, shaded sections, the explanation muted and last", () => {
+    const tab = aboutTab(
+      "Sales",
+      0,
+      "",
+      ["West sells the most (T)."],
+      [{ title: "T", about: "x" }]
+    );
+    const styled = tab.cells.map((r, i) => [r[0], tab.styles?.[i] ?? null]);
+    expect(styled).toEqual([
+      ["Sales", "title"],
+      ["Last run", null],
+      ["", null],
+      ["What we found", "section"],
+      ["1.", null],
+      ["", null],
+      ["Tab", "section"],
+      ["T", null],
+      ["", null],
+      ["How this works", "muted"],
+    ]);
+  });
+
   it("dates the About tab's last run in the agent's time zone, UTC when it has none", () => {
     const at = Date.UTC(2026, 11, 20, 9, 5);
     const tab = aboutTab("Sales", at, "Asia/Kolkata", [], [{ title: "T", about: "" }]);
     expect(tab.cells[1]).toEqual(["Last run", "20 Dec 2026, 14:35 (Asia/Kolkata)"]);
-    expect(tab.cells.at(-1)).toEqual(["T", "—"]);
+    expect(tab.cells.at(-3)).toEqual(["T", "—"]);
     expect(aboutTab("Sales", at, "", [], [])).toMatchObject({
       cells: expect.arrayContaining([["Last run", "20 Dec 2026, 09:05 (UTC)"]]),
     });
@@ -615,13 +638,17 @@ describe("pushing outputs to a sheet", () => {
             ["Last run", "x"],
           ],
           kind: "about",
+          styles: ["title", null],
         },
       ],
       {}
     );
     const requests = JSON.stringify(calls[1].body.requests);
+    expect(requests).toContain('"fontSize":18');
     expect(requests).toContain('"wrapStrategy":"WRAP"');
+    expect(requests).toContain('"pixelSize":180');
     expect(requests).toContain('"pixelSize":640');
+    expect(requests).toContain('"hideGridlines":true');
     const fit = (
       calls[3].body.requests as { autoResizeDimensions: { dimensions: { endIndex: number } } }[]
     )[0];

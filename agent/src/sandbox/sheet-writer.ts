@@ -20,6 +20,9 @@ export type TabKind = "about" | "data" | "output";
 export type ColumnFormat =
   "currency" | `currency:${string}` | "percent" | "integer" | "plain" | "number" | "date" | "text";
 
+/** How a row of the About tab reads: the sheet's title, a section heading, or an aside. */
+export type RowStyle = "title" | "section" | "muted";
+
 /** One tab: its name and its grid of values, header row first. */
 export type OutputTab = {
   title: string;
@@ -28,10 +31,15 @@ export type OutputTab = {
   formats?: (ColumnFormat | null)[];
   /** Per column, a note on its header cell saying how it is worked out ("" for none). */
   notes?: string[];
+  /** Per row, how it reads (About tab only); null for an ordinary row. */
+  styles?: (RowStyle | null)[];
 };
 
-/** The About tab's text column, in pixels: long lines wrap inside it. */
+/** The About tab's columns, in pixels: labels never wrap, long text wraps in the second. */
+const ABOUT_LABEL_WIDTH = 180;
 const ABOUT_TEXT_WIDTH = 640;
+const GREY = { red: 0.93, green: 0.93, blue: 0.93 };
+const MUTED = { red: 0.4, green: 0.4, blue: 0.4 };
 
 type Json = Record<string, unknown>;
 
@@ -170,24 +178,7 @@ function formatRequests(t: OutputTab, sheetId: number): Json[] {
       fields: "userEnteredFormat.textFormat.bold",
     },
   });
-  if (t.kind === "about") {
-    requests.push(bold({ startColumnIndex: 0, endColumnIndex: 1 }));
-    requests.push({
-      repeatCell: {
-        range: { sheetId, startColumnIndex: 0, endColumnIndex: 2 },
-        cell: { userEnteredFormat: { wrapStrategy: "WRAP", verticalAlignment: "TOP" } },
-        fields: "userEnteredFormat(wrapStrategy,verticalAlignment)",
-      },
-    });
-    requests.push({
-      updateDimensionProperties: {
-        range: { sheetId, dimension: "COLUMNS", startIndex: 1, endIndex: 2 },
-        properties: { pixelSize: ABOUT_TEXT_WIDTH },
-        fields: "pixelSize",
-      },
-    });
-    return requests;
-  }
+  if (t.kind === "about") return [...requests, ...aboutRequests(t, sheetId, bold)];
   // Every header cell's note is set, blank ones too, so a note a column lost goes away.
   requests.push({
     updateCells: {
@@ -237,11 +228,83 @@ function formatRequests(t: OutputTab, sheetId: number): Json[] {
   return requests;
 }
 
+/**
+ * The About tab as a page rather than a table: a wide label column that never wraps and a
+ * fixed-width text column, the title large, section headings shaded, asides in grey.
+ */
+function aboutRequests(t: OutputTab, sheetId: number, bold: (range: Json) => Json): Json[] {
+  const width = (index: number, pixelSize: number) => ({
+    updateDimensionProperties: {
+      range: { sheetId, dimension: "COLUMNS", startIndex: index, endIndex: index + 1 },
+      properties: { pixelSize },
+      fields: "pixelSize",
+    },
+  });
+  const row = (index: number, userEnteredFormat: Json, fields: string) => ({
+    repeatCell: {
+      range: { sheetId, startRowIndex: index, endRowIndex: index + 1 },
+      cell: { userEnteredFormat },
+      fields,
+    },
+  });
+  const requests: Json[] = [
+    {
+      repeatCell: {
+        range: { sheetId, startColumnIndex: 0, endColumnIndex: 2 },
+        cell: {
+          userEnteredFormat: {
+            wrapStrategy: "WRAP",
+            verticalAlignment: "TOP",
+            textFormat: { fontSize: 11 },
+          },
+        },
+        fields: "userEnteredFormat(wrapStrategy,verticalAlignment,textFormat.fontSize)",
+      },
+    },
+    bold({ startColumnIndex: 0, endColumnIndex: 1 }),
+    width(0, ABOUT_LABEL_WIDTH),
+    width(1, ABOUT_TEXT_WIDTH),
+  ];
+  (t.styles ?? []).forEach((style, i) => {
+    if (style === "title")
+      requests.push(
+        row(
+          i,
+          { textFormat: { bold: true, fontSize: 18 } },
+          "userEnteredFormat.textFormat(bold,fontSize)"
+        )
+      );
+    if (style === "section")
+      requests.push(
+        row(
+          i,
+          { textFormat: { bold: true }, backgroundColor: GREY },
+          "userEnteredFormat(textFormat.bold,backgroundColor)"
+        )
+      );
+    if (style === "muted")
+      requests.push(
+        row(
+          i,
+          { textFormat: { foregroundColor: MUTED, italic: true } },
+          "userEnteredFormat.textFormat(foregroundColor,italic)"
+        )
+      );
+  });
+  return requests;
+}
+
 async function hashOf(tab: OutputTab): Promise<string> {
   const digest = await crypto.subtle.digest(
     "SHA-256",
     new TextEncoder().encode(
-      JSON.stringify([tab.cells, tab.formats ?? null, tab.kind ?? null, tab.notes ?? null])
+      JSON.stringify([
+        tab.cells,
+        tab.formats ?? null,
+        tab.kind ?? null,
+        tab.notes ?? null,
+        tab.styles ?? null,
+      ])
     )
   );
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
@@ -301,13 +364,14 @@ export async function pushOutputs(
     rowCount: Math.max(t.cells.length, 2),
     columnCount: Math.max(t.cells[0]?.length ?? 1, 1),
     frozenRowCount: t.kind === "about" ? 0 : 1,
+    hideGridlines: t.kind === "about",
   });
   const requests: Json[] = changed.map((t) =>
     existing.has(t.title)
       ? {
           updateSheetProperties: {
             properties: { sheetId: ids.get(t.title), gridProperties: grid(t) },
-            fields: "gridProperties(rowCount,columnCount,frozenRowCount)",
+            fields: "gridProperties(rowCount,columnCount,frozenRowCount,hideGridlines)",
           },
         }
       : {
