@@ -12,19 +12,25 @@ uploaded. The pipeline's own tables are computed in pandas and written as values
                                      steps=["Take every order in Orders (data).",
                                             "Add up Sales and Profit for each Region."],
                                      notes={"Margin": "Profit divided by Sales."},
-                                     formats={"Sales": "currency", "Margin": "percent"})}
+                                     formats={"Sales": "currency:USD"})}
     top = by_region.sort_values("Sales").iloc[-1]
     findings = [f"{top['Region']} sells the most: {top['Sales']:,.0f} (Region Summary)."]
 
 The About tab lists the findings first, then each tab with its steps; notes go on the
 column headers.
+
+Every column is formatted from its name and values (see infer_format): years and ids
+plain, shares and rates as percentages, money as currency, dates as dates. formats= only
+corrects a guess, or names the currency ("currency:INR") when the data's is known.
 """
 
+import re
 from pathlib import Path
 
 import pandas as pd
 
-FORMATS = ("currency", "percent", "integer", "number", "date", "text")
+FORMATS = ("currency", "percent", "integer", "plain", "number", "date", "text")
+CURRENCY = re.compile(r"^currency:[A-Z]{3}$")
 DATA_SUFFIX = " (data)"
 
 
@@ -51,8 +57,10 @@ class Tab:
             raise TypeError(f"Tab takes a pandas DataFrame, not a {type(df).__name__}.")
         formats = dict(formats or {})
         for col, kind in formats.items():
-            if kind not in FORMATS:
-                raise ValueError(f"Format {kind!r} for {col!r} is not one of {', '.join(FORMATS)}.")
+            if kind not in FORMATS and not (isinstance(kind, str) and CURRENCY.match(kind)):
+                raise ValueError(
+                    f"Format {kind!r} for {col!r} is not one of {', '.join(FORMATS)} or currency:<ISO code> such as currency:USD."
+                )
         notes = dict(notes or {})
         for col, note in notes.items():
             if not isinstance(note, str):
@@ -113,3 +121,60 @@ def grid(df):
     """The table as a grid of plain values, header row first."""
     rows = df.astype(object).values.tolist()
     return [[str(c) for c in df.columns]] + [[plain(v) for v in row] for row in rows]
+
+
+def _words(name):
+    """A column name as lowercase words: "Returned_Orders%" -> ["returned", "orders", "%"]."""
+    name = re.sub(r"([a-z])([A-Z])", r"\1 \2", str(name))
+    return re.findall(r"[a-z]+|%|#", name.lower())
+
+
+# Column-name words that say what a number is. Checked in this order, first hit wins.
+PLAIN_WORDS = {"year", "yr", "fy", "id", "ids", "code", "codes", "zip", "zipcode", "postal", "postcode", "pin", "pincode", "phone", "mobile", "sku", "isbn", "ean", "upc", "row", "no", "num", "ref", "reference"}
+COUNT_WORDS = {"count", "counts", "orders", "qty", "quantity", "units", "items", "customers", "users", "visits", "sessions", "clicks", "views", "days", "months", "weeks", "hours", "people", "employees", "rows", "lines", "transactions"}
+PERCENT_WORDS = {"%", "pct", "percent", "percentage", "share", "rate", "rates", "margin", "ratio", "growth", "change", "vs", "yoy", "mom", "qoq", "conversion", "discount", "fraction", "proportion", "mix", "penetration"}
+CURRENCY_WORDS = {"sales", "revenue", "revenues", "profit", "profits", "price", "prices", "cost", "costs", "amount", "amounts", "spend", "spent", "fee", "fees", "income", "expense", "expenses", "salary", "salaries", "budget", "gmv", "aov", "arpu", "mrr", "arr", "cash", "payment", "payments", "paid", "invoice", "refund", "refunds", "gross", "net", "loss", "losses", "earnings", "wage", "wages", "turnover", "value", "balance", "credit", "debit", "tax", "usd", "inr", "eur", "gbp", "dollars", "rupees", "euros", "pounds"}
+
+
+def infer_format(series, name):
+    """A column's format from its name and values, or None when it is not numbers.
+
+    Dates by dtype. Then by the words of the name: counts as integers, years and identifiers
+    plain (no thousands separator), shares and rates as percentages when the values are
+    fractions (all within -10..10), money as currency. Otherwise integers as integers and
+    other numbers to 2 decimal places.
+    """
+    if pd.api.types.is_datetime64_any_dtype(series):
+        return "date"
+    if pd.api.types.is_bool_dtype(series):
+        return None
+    vals = [v for v in series.tolist() if v is not None and v == v and v != ""]
+    nums = [v for v in vals if isinstance(v, (int, float)) and not isinstance(v, bool)]
+    if not nums or len(nums) != len(vals):
+        return None
+    words = _words(name)
+    tokens = set(words)
+    integers = all(float(v).is_integer() for v in nums)
+    if words and words[-1] in COUNT_WORDS and integers:
+        return "integer"
+    if tokens & PLAIN_WORDS and integers:
+        return "plain"
+    if tokens & PERCENT_WORDS:
+        return "percent" if all(abs(v) <= 10 for v in nums) else "number"
+    if tokens & CURRENCY_WORDS:
+        return "currency"
+    if integers:
+        return "integer"
+    return "number"
+
+
+def column_format(asked, series, name):
+    """The format a column is written with: what the pipeline asked, else the inference.
+
+    One exception: "integer" asked for a column the name says is a year or an id becomes
+    "plain", since a thousands separator in 2,024 or order 10,432 is never meant.
+    """
+    guess = infer_format(series, name)
+    if asked == "integer" and guess == "plain":
+        return "plain"
+    return asked or guess

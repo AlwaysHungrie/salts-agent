@@ -20,6 +20,7 @@ import {
   cellValue,
   trashSpreadsheet,
   pushOutputs,
+  numberFormatOf,
   type OutputTab,
 } from "../src/sandbox/sheet-writer";
 
@@ -533,6 +534,20 @@ describe("pushing outputs to a sheet", () => {
     { title: "Pivot", cells: [["B"], ["=1+1"]] },
   ];
 
+  it("maps column formats to Sheets number formats", () => {
+    expect(numberFormatOf("currency")).toEqual({ type: "NUMBER", pattern: "#,##0.00" });
+    expect(numberFormatOf("currency:USD")).toEqual({ type: "CURRENCY", pattern: "[$$]#,##0.00" });
+    expect(numberFormatOf("currency:INR")).toEqual({ type: "CURRENCY", pattern: "[$₹]#,##0.00" });
+    expect(numberFormatOf("currency:SEK")).toEqual({
+      type: "CURRENCY",
+      pattern: "[$SEK ]#,##0.00",
+    });
+    expect(numberFormatOf("currency:rupees")).toBeUndefined();
+    expect(numberFormatOf("plain")).toEqual({ type: "NUMBER", pattern: "0" });
+    expect(numberFormatOf("percent")).toEqual({ type: "PERCENT", pattern: "0.0%" });
+    expect(numberFormatOf("money")).toBeUndefined();
+  });
+
   it("adds the tabs in order, formatted, drops the blank first tab, then fits widths", async () => {
     const calls = stubSheets(["Sheet1"]);
     const formatted: OutputTab[] = [{ ...tabs[0], kind: "output", formats: ["currency"] }, tabs[1]];
@@ -558,7 +573,9 @@ describe("pushing outputs to a sheet", () => {
       properties: { sheetId: orders, index: 0 },
       fields: "index",
     });
-    expect(JSON.stringify(requests)).toContain('"numberFormat":{"type":"CURRENCY"}');
+    expect(JSON.stringify(requests)).toContain(
+      '"numberFormat":{"type":"NUMBER","pattern":"#,##0.00"}'
+    );
     const data = calls[2].body.data as { range: string; values: unknown[][] }[];
     expect(data[1]).toEqual({ range: "'Pivot'!A1", values: [["B"], ["'=1+1"]] });
     expect(Object.keys((calls[3].body.requests as object[])[0])).toEqual(["autoResizeDimensions"]);

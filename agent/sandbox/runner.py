@@ -74,25 +74,13 @@ if cells > max_cells:
     sys.exit(f"The tabs come to {cells:,} cells, past this deployment's {max_cells:,}. Output fewer rows, such as a summary.")
 
 
-def inferred(df, col):
-    """A column's format when the pipeline named none: dates as dates, fractions to 2 places."""
-    if pd.api.types.is_datetime64_any_dtype(df[col]):
-        return "date"
-    vals = df[col].tolist()
-    nums = [v for v in vals if isinstance(v, (int, float)) and not isinstance(v, bool) and v == v]
-    if nums and len(nums) == len([v for v in vals if v not in (None, "")]):
-        if any(isinstance(v, float) and not float(v).is_integer() for v in nums):
-            return "number"
-    return None
-
-
 shutil.rmtree(out, ignore_errors=True)
 os.makedirs(out)
 manifest = []
 for i, (title, df, kind, about, formats, source, steps, notes) in enumerate(tabs):
     grid = salts.grid(df)
     header = grid[0]
-    fmt = [formats.get(c, formats.get(orig)) or inferred(df, orig) for c, orig in zip(header, df.columns)]
+    fmt = [salts.column_format(formats.get(c, formats.get(orig)), df.iloc[:, i], c) for i, (c, orig) in enumerate(zip(header, df.columns))]
     col_notes = [notes.get(c, "") for c in header]
     with open(f"{out}/{i}.json", "w") as f:
         json.dump(grid, f, default=str, separators=(",", ":"))

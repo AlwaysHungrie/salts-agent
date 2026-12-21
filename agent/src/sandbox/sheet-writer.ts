@@ -12,8 +12,13 @@ export class SheetsUnauthorized extends Error {}
 /** What a tab is: the About tab, an uploaded file's data as given, or the pipeline's work. */
 export type TabKind = "about" | "data" | "output";
 
-/** How a column's numbers show. */
-export type ColumnFormat = "currency" | "percent" | "integer" | "number" | "date" | "text";
+/**
+ * How a column's numbers show. `currency:USD` (any ISO code) puts that currency's symbol
+ * on the numbers; bare `currency` shows none, since the sheet's locale would otherwise pick
+ * one that may not be the data's. `plain` is an integer with no thousands separator: years, ids.
+ */
+export type ColumnFormat =
+  "currency" | `currency:${string}` | "percent" | "integer" | "plain" | "number" | "date" | "text";
 
 /** One tab: its name and its grid of values, header row first. */
 export type OutputTab = {
@@ -102,15 +107,45 @@ export function cellValue(v: unknown): unknown {
   return v;
 }
 
-const NUMBER_FORMATS: Record<ColumnFormat, Json> = {
-  // No pattern: the spreadsheet's own locale picks the currency.
-  currency: { type: "CURRENCY" },
+const NUMBER_FORMATS: Record<string, Json> = {
+  currency: { type: "NUMBER", pattern: "#,##0.00" },
   percent: { type: "PERCENT", pattern: "0.0%" },
   integer: { type: "NUMBER", pattern: "#,##0" },
+  plain: { type: "NUMBER", pattern: "0" },
   number: { type: "NUMBER", pattern: "#,##0.00" },
   date: { type: "DATE", pattern: "yyyy-mm-dd" },
   text: { type: "TEXT" },
 };
+
+/** The symbol a currency code shows as; other codes show the code itself. */
+const CURRENCY_SYMBOLS: Record<string, string> = {
+  USD: "$",
+  EUR: "€",
+  GBP: "£",
+  INR: "₹",
+  JPY: "¥",
+  CNY: "¥",
+  KRW: "₩",
+  AUD: "A$",
+  CAD: "C$",
+  SGD: "S$",
+  HKD: "HK$",
+  CHF: "CHF ",
+  AED: "AED ",
+  BRL: "R$",
+  MXN: "MX$",
+  ZAR: "R ",
+};
+
+/** The Sheets number format for a column format, or undefined for one this code does not know. */
+export function numberFormatOf(format: string): Json | undefined {
+  const code = /^currency:([A-Z]{3})$/.exec(format)?.[1];
+  if (code) {
+    const symbol = CURRENCY_SYMBOLS[code] ?? `${code} `;
+    return { type: "CURRENCY", pattern: `[$${symbol}]#,##0.00` };
+  }
+  return NUMBER_FORMATS[format];
+}
 
 /**
  * Formatting for a freshly written tab: header row, its notes, column formats; About's
@@ -180,7 +215,8 @@ function formatRequests(t: OutputTab, sheetId: number): Json[] {
     },
   });
   (t.formats ?? []).forEach((format, col) => {
-    if (!format || col >= cols || !NUMBER_FORMATS[format]) return;
+    const numberFormat = format && col < cols ? numberFormatOf(format) : undefined;
+    if (!numberFormat) return;
     requests.push({
       repeatCell: {
         range: {
@@ -190,7 +226,7 @@ function formatRequests(t: OutputTab, sheetId: number): Json[] {
           startColumnIndex: col,
           endColumnIndex: col + 1,
         },
-        cell: { userEnteredFormat: { numberFormat: NUMBER_FORMATS[format] } },
+        cell: { userEnteredFormat: { numberFormat } },
         fields: "userEnteredFormat.numberFormat",
       },
     });

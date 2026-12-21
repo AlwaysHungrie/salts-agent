@@ -616,7 +616,14 @@ and written as values. `sandbox/salts.py` (on the image at `/opt/salts`) gives p
 `raw()` (a data tab's table) and `Tab(df, about, formats, steps, notes)`: what a tab
 answers, its column formats, the plain-word steps that make it (listed in About), and per
 column how it is worked out (a note on the header cell; a note for a missing column fails
-the run). The model is told to build one step at a time: the smallest sheet that answers
+the run). Every column of every tab, data tabs included, gets a number format from its
+header and values (`salts.infer_format`): dates by dtype, counts as integers, years and
+ids `plain` (no thousands separator), shares and rates as percentages when the values are
+fractions, money as `currency`, other integers and decimals by shape. `formats=` only
+overrides a guess (`integer` on a year or id column still shows plain). `currency` alone shows no symbol (the sheet's locale would otherwise
+pick one that may not be the data's); `currency:INR`, or any ISO code, shows that
+currency's. The inference has its own tests:
+`uv run --with pandas==2.3.3 --with pytest pytest sandbox` from `agent/`. The model is told to build one step at a time: the smallest sheet that answers
 the question, no duplicate tabs, and the next step offered in its reply. An output may not take the name About or an uploaded file's data
 tab name. The runner shows each warning once, so a warning raised per row never buries the
 error. The token never goes with the sandbox's files or into the

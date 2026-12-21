@@ -23,3 +23,6 @@ agent/src/guide.json
 
 # Promo video, 16 MB: kept locally, not in git
 media/devcon-humans/humans-vending-machine.mp4
+
+# Python bytecode (agent/sandbox tests)
+__pycache__/

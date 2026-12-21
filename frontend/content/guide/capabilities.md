@@ -107,6 +107,7 @@ Each sheet is laid out so you can follow it:
 - The **About** tab comes first. It opens with what your agent found, in a few plain sentences that each point to a tab. Then it lists each tab, what it shows and the steps that made it, and when the project last ran, in your own time zone.
 - Next comes a **data** tab for each sheet of each file you sent, such as "Orders (data)", with your rows exactly as you sent them.
 - Then come your agent's tables, one tab each. Hover over a column header with a small black corner to see how that column is worked out.
+- Numbers are formatted by what they are: dates as dates, years and ids as plain numbers, shares as percentages, money to two decimal places. Money shows a currency symbol only when your agent knows the currency, so tell it if you want one.
 
 Your agent builds the smallest sheet that answers your question, usually a single tab. If there's a useful next step, it suggests it in its reply, so you can say yes before the sheet grows.
 
