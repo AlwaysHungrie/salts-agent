@@ -580,10 +580,14 @@ Deleting an agent wipes its sandbox and saved workspace.
 
 **Google Sheets projects** (`src/sandbox/projects.ts`, tools in `src/google-sheets-tools.ts`):
 a project is a folder `/workspace/<slug>` holding the user's files under `data/` and
-`pipeline.py`, the project's source of truth, plus a Google Sheet in the user's Drive. The
-agent only knows projects from the sandbox Durable Object's own records (`project:<slug>`),
-never from Drive. Tools: `create_project` (folder, a starter pipeline that loads every file
-in `data/` into a tab, the sheet, then any chat files named in `files`), `list_projects`,
+`pipeline.py`, the project's source of truth, plus a Google Sheet in the user's Drive, and
+a brief, its Info (Markdown kept in the project record: what the business is, what the user
+wants to keep an eye on, how things are counted), which the agent fills in when a project
+starts and reads before deciding what a vague ask ("are we getting more returns lately?")
+needs. The agent only knows projects from the sandbox Durable Object's own records
+(`project:<slug>`), never from Drive. Tools: `create_project` (folder, a starter pipeline
+that loads every file in `data/` into a tab, the sheet, a template Info, then any chat files
+named in `files`), `list_projects` (each project with its Info), `edit_project_info`,
 `add_project_file` (a workbook or CSV shared in the chat), `edit_pipeline` (saves
 `pipeline.py` and runs it), `run_project` (runs it unchanged), `delete_project` (the sheet
 to the user's Drive trash first, then the folder and record, so a refused token changes
@@ -593,7 +597,10 @@ ask, analysing a shared file, takes two tool rounds: `create_project`, then `edi
 so it fits in `max_tool_rounds`. A run runs `/opt/salts/runner.py` (baked into the image), which executes
 `pipeline.py` and writes each entry of its `outputs = {"Tab": DataFrame}` as a JSON grid to
 `/tmp/salts-out/<slug>/` (outside the saved workspace), refusing past
-`sandbox_max_output_cells`. The Durable Object reads the grids back, adds the About tab,
+`sandbox_max_output_cells`, plus `findings.json` and `dashboard.json` (the pipeline's
+`dashboard = [KPI(...), Chart(...)]`, checked against the output tabs' columns and capped at
+`sandbox_max_dashboard_widgets`). The Durable Object reads them back, adds the About, Dashboard and Info tabs
+(`sandbox/tabs.ts`),
 stores the run in R2 (`SANDBOX_WORKSPACES`, `sheet-runs/<agent>/<slug>/<run>.json`) and puts
 `{agent, project, run}` on the `SHEET_UPDATES` queue, then answers: the tool call never
 waits on Google. The queue handler (`sandbox/sheet-updates.ts`) has the agent's sandbox
@@ -608,15 +615,23 @@ project records where its sheet stands (updating, up to date, or the last failur
 `list_projects` and `read_output` tell the model. Each environment needs its queue:
 `wrangler queues create salt-agent-sheet-updates` (and `-staging`).
 
-The sheet reads like one built by hand. An About tab comes first, laid out as a page
-(a 180px label column and a 640px wrapped text column, the title at 18pt,
-section rows shaded, the explanation in grey last; `aboutTab` marks each row's style and
-`sheet-writer.ts` applies it): last run (in the agent's `time_zone`, UTC when unset), the
-pipeline's `findings` (3 to 5 plain sentences, each naming its tab, computed in pandas so
-they stay true on a rerun), then each tab with what it shows and its numbered steps. Next, a `<sheet> (data)` tab for every sheet of every file in `data/`, written
+The sheet reads like one built by hand. An About tab comes first, an index laid out as a
+page (a 180px label column and a 640px wrapped text column, the title at 18pt, section rows
+shaded, the explanation in grey last; `aboutTab` marks each row's style and `sheet-writer.ts`
+applies it): last run (in the agent's `time_zone`, UTC when unset), then each tab with what
+it shows and its numbered steps. Then the Dashboard, when the pipeline has one
+(`sandbox/dashboard.ts`): KPI tiles one per 200px column (label in grey, the number at 22pt
+in its format, the change in green or red as "+21.4% vs previous") and native Sheets charts
+(`addChart`: line, column, bar, pie, area, scatter) whose ranges point at the output tabs,
+580×340px in a two-column grid under the tiles; the tab's old charts are deleted before the
+new ones are added, and it is redrawn whenever a tab its charts point at is. Then the Info
+tab: the brief (`## ` headings as sections, `- ` lines as bullets, the template's
+parenthesised hints left out), then the pipeline's `findings` (3 to 5 plain sentences, each
+naming its tab, computed in pandas so they stay true on a rerun) under "What we found". Next, a `<sheet> (data)` tab for every sheet of every file in `data/`, written
 by the runner whatever the pipeline does. Then the pipeline's outputs, computed in pandas
 and written as values. `sandbox/salts.py` (on the image at `/opt/salts`) gives pipelines
-`raw()` (a data tab's table) and `Tab(df, about, formats, steps, notes)`: what a tab
+`raw()` (a data tab's table), `KPI(label, value, change, format)` and `Chart(kind, tab, x, y, title)`
+for the Dashboard, and `Tab(df, about, formats, steps, notes)`: what a tab
 answers, its column formats, the plain-word steps that make it (listed in About), and per
 column how it is worked out (a note on the header cell; a note for a missing column fails
 the run). Every column of every tab, data tabs included, gets a number format from its

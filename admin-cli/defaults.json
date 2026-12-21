@@ -56,6 +56,7 @@
   "sandbox_max_output_cells": 2000000,
   "sandbox_output_page_rows": 50,
   "sandbox_preview_rows": 10,
+  "sandbox_max_dashboard_widgets": 12,
 
   "models": [
     { "id": "deepseek/deepseek-v4-flash", "label": "DeepSeek V4 Flash (ds)", "vision": false },

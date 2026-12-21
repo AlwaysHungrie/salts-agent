@@ -3,6 +3,7 @@
 The project's pipeline.py (in /workspace/<project>) may end with
     outputs = {"Tab name": Tab(DataFrame, about=..., steps=..., notes=..., formats=...) or DataFrame, ...}
     findings = ["A plain sentence on what the results show, naming its tab.", ...]
+    dashboard = [KPI("Sales this year", 1234.5, change=0.21), Chart("line", "By year", x="Year", y="Sales")]
 Every sheet of every file in data/ is written as a data tab whatever the pipeline does, then
 each output. Each tab is a JSON grid of values (header row first) in
 /tmp/salts-out/<project>/, with a manifest and the findings, for the Worker to push to the project's Google
@@ -22,6 +23,7 @@ import pandas as pd  # noqa: E402
 import salts  # noqa: E402
 
 project, max_cells = sys.argv[1], int(sys.argv[2])
+max_widgets = int(sys.argv[3]) if len(sys.argv) > 3 else 12
 home = f"/workspace/{project}"
 out = f"/tmp/salts-out/{project}"
 os.chdir(home)
@@ -69,6 +71,14 @@ for title, value in outputs.items():
 
 if not tabs:
     sys.exit("This project has no data files and pipeline.py has no outputs: add a file first.")
+try:
+    dashboard = salts.dashboard_items(
+        ns.get("dashboard"),
+        {title: [str(c) for c in df.columns] for title, df, kind, *_ in tabs if kind == "output"},
+        max_widgets,
+    )
+except ValueError as e:
+    sys.exit(f"pipeline.py: {e}")
 cells = sum((len(df) + 1) * max(1, len(df.columns)) for _, df, *_ in tabs)
 if cells > max_cells:
     sys.exit(f"The tabs come to {cells:,} cells, past this deployment's {max_cells:,}. Output fewer rows, such as a summary.")
@@ -100,4 +110,6 @@ with open(f"{out}/manifest.json", "w") as f:
     json.dump(manifest, f)
 with open(f"{out}/findings.json", "w") as f:
     json.dump(findings, f)
+with open(f"{out}/dashboard.json", "w") as f:
+    json.dump(dashboard, f)
 print(json.dumps({"tabs": [{"title": m["title"], "rows": m["rows"] - 1, "cols": m["cols"]} for m in manifest]}))

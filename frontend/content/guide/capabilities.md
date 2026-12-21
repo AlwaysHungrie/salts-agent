@@ -104,12 +104,14 @@ Each piece of work is a **project**. A project keeps your files and the steps yo
 
 Each sheet is laid out so you can follow it:
 
-- The **About** tab comes first. It opens with what your agent found, in a few plain sentences that each point to a tab. Then it lists each tab, what it shows and the steps that made it, and when the project last ran, in your own time zone.
+- The **About** tab comes first: when the project last ran, in your own time zone, and a list of every tab, what it shows and the steps that made it.
+- The **Dashboard** is what to look at first: the numbers that matter as big tiles, each with its change against the period before, and charts drawn from your agent's tables. Your agent builds one with the first analysis and adds to it as you ask about new things.
+- The **Info** tab is what your agent knows about the project: what the data is, what you want to keep an eye on, and how things are counted. Then what your agent found on the last run, in a few plain sentences that each point to a tab. Tell your agent anything that belongs here, such as which currency you use or what counts as a return, and it adds it.
 - Next comes a **data** tab for each sheet of each file you sent, such as "Orders (data)", with your rows exactly as you sent them.
 - Then come your agent's tables, one tab each. Hover over a column header with a small black corner to see how that column is worked out.
 - Numbers are formatted by what they are: dates as dates, years and ids as plain numbers, shares as percentages, money to two decimal places. Money shows a currency symbol only when your agent knows the currency, so tell it if you want one.
 
-Your agent builds the smallest sheet that answers your question, usually a single tab. If there's a useful next step, it suggests it in its reply, so you can say yes before the sheet grows.
+You don't need to know what to ask for. Say what you want to keep an eye on, in your own words ("I want to track sales", "are we getting more returns lately?"), and your agent works out what to build from that and the Info tab. If it can't tell what the data is or what you want from it, it asks you one question. It builds the smallest sheet that answers you, usually a single tab, and suggests a useful next step in its reply, so you can say yes before the sheet grows.
 
 Your agent replies as soon as its work is done, and the sheet updates straight after. A big file can take up to a minute to appear.
 

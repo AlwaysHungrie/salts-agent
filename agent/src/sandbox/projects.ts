@@ -1,12 +1,35 @@
 import type { SandboxLifecycle, SandboxRefusal } from "./lifecycle";
 import {
   type ColumnFormat,
-  type RowStyle,
   type OutputTab,
   type TabKind,
+  type Widget,
   SheetsUnauthorized,
   sheetUrl,
 } from "./sheet-writer";
+import {
+  DASHBOARD,
+  INFO,
+  RUNNER,
+  aboutTab,
+  dashboardTab,
+  infoTab,
+  starterInfo,
+  starterPipeline,
+} from "./tabs";
+
+export {
+  ABOUT,
+  DASHBOARD,
+  INFO,
+  RUNNER,
+  aboutTab,
+  dashboardTab,
+  infoTab,
+  runTime,
+  starterInfo,
+  starterPipeline,
+} from "./tabs";
 
 /**
  * Google Sheets projects: a folder in the agent's sandbox (`/workspace/<slug>`) holding the
@@ -22,6 +45,8 @@ export type Project = {
   last_run_at: number;
   /** Each tab's data hash at the last push, so an unchanged tab is not rewritten. */
   tabs: Record<string, string>;
+  /** The project brief, as Markdown: what this is, what matters, definitions. The Info tab. */
+  info?: string;
   /** The newest run: the one the sheet should end up showing. */
   latest_run?: string;
   /** Where the sheet stands against the newest run. */
@@ -82,6 +107,8 @@ export interface ProjectLimits {
   pageRows: number;
   /** Rows of each tab, after its header, that a run's result carries. */
   previewRows: number;
+  /** The most KPI tiles and charts a Dashboard may hold. */
+  maxDashboardWidgets: number;
 }
 
 /** One tab as a run reports it: what it is, its size, its header and first rows. */
@@ -107,89 +134,6 @@ type ManifestTab = {
   /** Per column, how it is worked out ("" for none). */
   notes: string[];
 };
-
-/** When a run happened, in the agent's time zone (UTC when it has none), saying which. */
-export function runTime(ranAt: number, timeZone: string): string {
-  const zone = timeZone || "UTC";
-  const when = new Intl.DateTimeFormat("en-GB", {
-    timeZone: zone,
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-  }).format(new Date(ranAt));
-  return `${when} (${zone})`;
-}
-
-/**
- * The sheet's first tab: what the project is and when it last ran, what the results show
- * (the pipeline's findings), then each tab: what it shows and the steps that make it.
- */
-export function aboutTab(
-  name: string,
-  ranAt: number,
-  timeZone: string,
-  findings: string[],
-  tabs: { title: string; about: string; steps?: string[] }[]
-): OutputTab {
-  const cells: unknown[][] = [];
-  const styles: (RowStyle | null)[] = [];
-  const add = (row: unknown[], style: RowStyle | null = null) => {
-    cells.push(row);
-    styles.push(style);
-  };
-  add([name, ""], "title");
-  add(["Last run", runTime(ranAt, timeZone)]);
-  if (findings.length) {
-    add(["", ""]);
-    add(["What we found", ""], "section");
-    findings.forEach((f, i) => add(["", `${i + 1}. ${f}`]));
-  }
-  add(["", ""]);
-  add(["Tab", "What it shows, and how it is worked out"], "section");
-  for (const t of tabs) {
-    const steps = (t.steps ?? []).map((step, i) => `${i + 1}. ${step}`);
-    add([t.title, [t.about || "—", ...steps].join("\n")]);
-  }
-  add(["", ""]);
-  add(
-    [
-      "How this works",
-      "Your agent builds every tab from your files with a Python pipeline. To change something, ask the agent: edits made here are replaced on the next run.",
-    ],
-    "muted"
-  );
-  return { title: ABOUT, cells, kind: "about", formats: [null, null], styles };
-}
-
-export const ABOUT = "About";
-
-export const RUNNER = "/opt/salts/runner.py";
-
-/** What `create` writes: loads every file in data/ into a tab of its own. */
-export function starterPipeline(name: string): string {
-  return `"""${name.replace(/"""/g, "'''")}: this file is the project's source of truth.
-
-Every sheet of every file in data/ is already a data tab, "<sheet> (data)". Compute tables
-in pandas and end with outputs, one tab each:
-
-    from salts import raw, Tab
-    orders = raw("orders.xlsx", "Orders")
-    by_region = orders.groupby("Region", as_index=False)["Sales"].sum()
-    outputs = {"By region": Tab(by_region, about="Sales per region",
-                                steps=["Take every order.", "Add up Sales for each Region."],
-                                formats={"Sales": "currency"})}
-    top = by_region.sort_values("Sales").iloc[-1]
-    findings = [f"{top['Region']} sells the most (By region)."]
-"""
-import pandas as pd
-from salts import raw, Tab
-
-outputs = {}
-`;
-}
 
 /** A project name as a folder name: lowercase letters, digits and hyphens. */
 export function slugOf(name: string): string {
@@ -287,6 +231,7 @@ export class ProjectService<R> {
         created_at: this.deps.now(),
         last_run_at: 0,
         tabs: {},
+        info: starterInfo(title),
       };
       this.deps.kv.put(KEY(slug), project);
       return { ok: true, project: view(project) };
@@ -311,6 +256,21 @@ export class ProjectService<R> {
     return wrote.ok ? { ok: true, path } : wrote;
   }
 
+  /** Replace the project's Info: the brief the agent keeps about it. */
+  editInfo(project: string, text: string): { ok: true } | SandboxRefusal {
+    const found = this.find(project);
+    if (!found) return noProject(project);
+    const info = text.trim();
+    if (!info) return { ok: false, error: "The info is empty." };
+    if (info.length > MAX_INFO_CHARS)
+      return {
+        ok: false,
+        error: `The info is ${info.length} characters; keep it under ${MAX_INFO_CHARS}.`,
+      };
+    this.deps.kv.put(KEY(found.slug), { ...found, info } satisfies Project);
+    return { ok: true };
+  }
+
   /** Replace the project's pipeline.py. */
   async editPipeline(
     owner: string,
@@ -327,18 +287,26 @@ export class ProjectService<R> {
   private async readRun(
     owner: string,
     slug: string,
-    maxOutputCells: number
+    maxOutputCells: number,
+    maxWidgets: number
   ): Promise<
     | {
         ok: true;
         ran: { stdout: string };
         manifest: ManifestTab[];
         findings: string[];
+        widgets: Widget[];
         tabs: OutputTab[];
       }
     | SandboxRefusal
   > {
-    const ran = await this.deps.life.exec(owner, ["python", RUNNER, slug, String(maxOutputCells)]);
+    const ran = await this.deps.life.exec(owner, [
+      "python",
+      RUNNER,
+      slug,
+      String(maxOutputCells),
+      String(maxWidgets),
+    ]);
     if (!ran.ok) return ran;
     if (ran.exitCode !== 0) {
       return {
@@ -351,6 +319,8 @@ export class ProjectService<R> {
     const manifest = JSON.parse(manifestText.text) as ManifestTab[];
     const findingsText = await this.deps.life.readRunOutput(`${slug}/findings.json`);
     if (!findingsText.ok) return findingsText;
+    const dashboardText = await this.deps.life.readRunOutput(`${slug}/dashboard.json`);
+    if (!dashboardText.ok) return dashboardText;
     const tabs: OutputTab[] = [];
     for (const m of manifest) {
       const grid = await this.deps.life.readRunOutput(`${slug}/${m.file}`);
@@ -363,7 +333,14 @@ export class ProjectService<R> {
         notes: m.notes,
       });
     }
-    return { ok: true, ran, manifest, findings: JSON.parse(findingsText.text) as string[], tabs };
+    return {
+      ok: true,
+      ran,
+      manifest,
+      findings: JSON.parse(findingsText.text) as string[],
+      widgets: JSON.parse(dashboardText.text) as Widget[],
+      tabs,
+    };
   }
 
   /**
@@ -379,28 +356,38 @@ export class ProjectService<R> {
   > {
     const found = this.find(project);
     if (!found) return noProject(project);
-    const { maxOutputCells, previewRows } = await this.deps.limits();
-    const read = await this.readRun(owner, found.slug, maxOutputCells);
+    const { maxOutputCells, previewRows, maxDashboardWidgets } = await this.deps.limits();
+    const read = await this.readRun(owner, found.slug, maxOutputCells, maxDashboardWidgets);
     // Everything a run needs from the sandbox is read by now, so it turns off: on Cloudflare a
     // restart with restore takes about a second, while staying up costs the idle window.
     await this.deps.life.stop();
     if (!read.ok) return read;
-    const { ran, manifest, findings, tabs } = read;
+    const { ran, manifest, findings, widgets, tabs } = read;
     const ranAt = this.deps.now();
-    const about = aboutTab(
-      found.name,
-      ranAt,
-      timeZone,
-      findings,
-      manifest.map((m) => ({
+    const dashboard = widgets.length ? [dashboardTab(widgets)] : [];
+    const info = infoTab(found.info ?? starterInfo(found.name), findings);
+    const about = aboutTab(found.name, ranAt, timeZone, [
+      ...dashboard.map(() => ({
+        title: DASHBOARD,
+        about: "The numbers and charts to look at first.",
+      })),
+      {
+        title: INFO,
+        about:
+          "What this project is, what matters, how things are counted, and what the last run found.",
+      },
+      ...manifest.map((m) => ({
         title: m.title,
         about:
           m.kind === "data" ? `${m.about} ${(m.rows - 1).toLocaleString("en-US")} rows.` : m.about,
         steps: m.steps,
-      }))
-    );
+      })),
+    ]);
     const run = this.deps.newId();
-    await this.deps.staging.put(`${found.slug}/${run}.json`, JSON.stringify([about, ...tabs]));
+    await this.deps.staging.put(
+      `${found.slug}/${run}.json`,
+      JSON.stringify([about, ...dashboard, info, ...tabs])
+    );
     this.deps.kv.put(KEY(found.slug), {
       ...found,
       last_run_at: ranAt,
@@ -546,6 +533,9 @@ function shown(row: unknown[]): string[] {
 
 /** How long a sheet write may hold its project before another may take over. */
 const PUSH_LOCK_MS = 5 * 60 * 1000;
+
+/** The most a project's Info may run to. */
+export const MAX_INFO_CHARS = 8000;
 
 function view(p: Project): ProjectView {
   const { tabs, ...rest } = p;

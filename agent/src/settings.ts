@@ -190,6 +190,8 @@ export type DeploymentSettings = {
   sandbox_output_page_rows: number;
   /** Rows of each tab a run shows the model, so it can describe results without reading them. */
   sandbox_preview_rows: number;
+  /** The most KPI tiles and charts one project's Dashboard tab may hold. */
+  sandbox_max_dashboard_widgets: number;
 
   /* ---- soft defaults ---- */
 
@@ -359,6 +361,7 @@ export const SETTINGS_FIELDS: readonly SettingsField[] = [
   ),
   INT("sandbox_output_page_rows", 1, 1000, "rows one read_output page shows"),
   INT("sandbox_preview_rows", 0, 100, "rows of each tab a run's report shows the model"),
+  INT("sandbox_max_dashboard_widgets", 1, 40, "KPI tiles and charts one Dashboard tab may hold"),
   {
     key: "sandbox_instance",
     kind: "string",

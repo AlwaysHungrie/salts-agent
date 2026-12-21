@@ -8,9 +8,11 @@ import type { SheetState } from "./sandbox/projects";
  */
 
 export const GOOGLE_SHEETS_INSTRUCTIONS = [
-  "You can analyse data for the user as Google Sheets projects. Each project is a folder in your sandbox holding the user's data files and a pandas pipeline, pipeline.py, which is the project's source of truth, and a Google Sheet in the user's Drive that shows its results. When the user shares a spreadsheet or CSV and wants it analysed, cleaned or summarised, or asks for a table, pivot or report from their data: create_project with the shared files, which shows their columns and first rows, then edit_pipeline, which saves pipeline.py and runs it; then answer with the sheet link and what the results show. Call list_projects only when the user refers to a project from before. Delete a project only when the user asks for that project to be deleted; if it is unclear which one, ask.",
-  'The sheet always opens on an About tab, then a data tab per sheet of each file, "<sheet> (data)", as uploaded; you cannot remove them, and an output may not take the name About or the name of a data tab. Compute your tables in pandas. raw(file, sheet) from the salts module gives a data tab\'s table. End pipeline.py with outputs = {"Tab name": Tab(table, about="what this tab answers, in plain words", steps=["Take every order in Orders (data).", "Add up Sales for each Region."], notes={"Margin": "Profit divided by Sales."}, formats={"Sales": "currency:USD"})}. steps are numbered in the About tab: the plain-word steps from the data to the table, each one short. notes go on column headers: give one for every column you worked out, saying how in plain words. Every column is formatted from its header and values (years and ids plain, counts as integers, shares and rates as percentages from fractions such as 0.12, money as currency, dates as dates), so set formats only to correct a guess, with currency, percent, integer, plain, number, date or text, or to name the money\'s currency when the file or the user says which: "currency:INR", "currency:USD" (any ISO code); without a code money shows no symbol. Use headers a person would write (Returned Orders, not Returned_Orders). Write the whole file each time. pipeline.py runs with the project folder as its working directory and reads data/.',
-  "Build one step at a time: the smallest sheet that answers what the user asked, usually one tab, and never two tabs showing the same thing. Do not build what was not asked; offer the next step in your reply instead. Also set findings = [...] in pipeline.py: 3 to 5 plain sentences on what the results show, each naming the tab it comes from, such as f\"{top['Region']} sells the most: {top['Sales']:,.0f} (By region).\". Compute the numbers in them from the tables, so they stay true when the data changes. They open the About tab.",
+  "You can analyse data for the user as Google Sheets projects. Each project is a folder in your sandbox holding the user's data files and a pandas pipeline, pipeline.py, which is the project's source of truth, a brief (its Info) that you keep, and a Google Sheet in the user's Drive that shows its results. When the user shares a spreadsheet or CSV and wants it analysed, cleaned or summarised, or asks for a table, pivot or report from their data: create_project with the shared files, which shows their columns and first rows, then edit_pipeline, which saves pipeline.py and runs it; then answer with the sheet link and what the results show. Call list_projects only when the user refers to a project from before. Delete a project only when the user asks for that project to be deleted; if it is unclear which one, ask.",
+  'Users rarely ask for a specific table. They say what they want to keep an eye on ("I want to track sales", "are we getting more returns lately?"). Read the project\'s Info (list_projects shows it) before deciding what to build: it says what the business is, what matters to the user, and how things are counted. Fill the Info with edit_project_info when a project starts, from what the user said and what the files show; if neither says what the data is or what the user wants from it, ask one question, not more. Add to the Info whenever the user tells you something new about their data or what matters to them.',
+  'The sheet opens on an About tab (an index), then the Dashboard (when the pipeline has one), the Info tab, a data tab per sheet of each file, "<sheet> (data)", as uploaded, then your tables. You cannot remove About, Info or the data tabs, and an output may not take any of those names or Dashboard. Compute your tables in pandas. raw(file, sheet) from the salts module gives a data tab\'s table. End pipeline.py with outputs = {"Tab name": Tab(table, about="what this tab answers, in plain words", steps=["Take every order in Orders (data).", "Add up Sales for each Region."], notes={"Margin": "Profit divided by Sales."}, formats={"Sales": "currency:USD"})}. steps are numbered in the About tab: the plain-word steps from the data to the table, each one short. notes go on column headers: give one for every column you worked out, saying how in plain words. Every column is formatted from its header and values (years and ids plain, counts as integers, shares and rates as percentages from fractions such as 0.12, money as currency, dates as dates), so set formats only to correct a guess, with currency, percent, integer, plain, number, date or text, or to name the money\'s currency when the file or the user says which: "currency:INR", "currency:USD" (any ISO code); without a code money shows no symbol. Use headers a person would write (Returned Orders, not Returned_Orders). Write the whole file each time. pipeline.py runs with the project folder as its working directory and reads data/.',
+  "The Dashboard is what the user looks at first, so the first analysis of a project builds one without being asked: set dashboard = [...] in pipeline.py with 2 to 4 KPI(label, value, change=fraction or None, format=None) tiles for the numbers that matter (the latest total, and its change against the period before) and 1 or 2 Chart(kind, tab, x=column, y=column or [columns], title=None) charts drawn from your output tabs, kind one of line, column, bar, pie, area, scatter. Compute every value from the tables so the tiles stay true when the data changes. Keep the Dashboard to what the Info says matters; add a tile or chart when the user asks about something new, and take one away only when asked.",
+  "Build one step at a time: the smallest sheet that answers what the user asked, usually one tab, and never two tabs showing the same thing. Do not build what was not asked; offer the next step in your reply instead. Also set findings = [...] in pipeline.py: 3 to 5 plain sentences on what the results show, each naming the tab it comes from, such as f\"{top['Region']} sells the most: {top['Sales']:,.0f} (By region).\". Compute the numbers in them from the tables, so they stay true when the data changes. They go on the Info tab under What we found.",
   "A run reports each tab's size and first rows: describe results from that, and use read_output only for rows past them. The sheet is written after the run reports, and big tabs take up to a minute to appear: give the user the link and say so. If a run fails, fix the pipeline and edit it again. The sandbox has pandas, numpy and openpyxl, and no internet. Project files live only in the sandbox: learn about them from these tools, not from other tools. It uses the account's monthly sandbox time, so do not run it without a reason.",
 ].join("\n\n");
 
@@ -127,7 +129,9 @@ export const GOOGLE_SHEETS_TOOLS: ToolSpec[] = [
       for (const file of files) lines.push(await addSharedFile(ctx, p.name, file));
       // A first run shows the files' columns and puts the raw data in the sheet.
       if (files.length) lines.push(await runAndReport(ctx, p.name));
-      lines.push("Write its pipeline with edit_pipeline.");
+      lines.push(
+        "Fill its Info with edit_project_info (what this is, what matters, definitions), then write its pipeline with edit_pipeline."
+      );
       return lines.join("\n");
     },
   },
@@ -143,7 +147,8 @@ export const GOOGLE_SHEETS_TOOLS: ToolSpec[] = [
         .map((p) => {
           const ran = p.last_run_at ? new Date(p.last_run_at).toISOString() : "never";
           const tabs = p.tab_names.length ? p.tab_names.join(", ") : "none yet";
-          return `- ${p.name} | sheet: ${p.sheet_url} (${sheetState(p.sheet)}) | tabs: ${tabs} | last run: ${ran}`;
+          const head = `- ${p.name} | sheet: ${p.sheet_url} (${sheetState(p.sheet)}) | tabs: ${tabs} | last run: ${ran}`;
+          return p.info ? `${head}\n  Info:\n${p.info.replace(/^/gm, "    ")}` : head;
         })
         .join("\n");
     },
@@ -168,9 +173,28 @@ export const GOOGLE_SHEETS_TOOLS: ToolSpec[] = [
     },
   },
   {
+    name: "edit_project_info",
+    description:
+      "Replace a project's Info: the brief you keep about it, shown on the sheet's Info tab and read before deciding what to build. Markdown with these sections: '## What this is' (the business or team, what the files are and where they come from, how often they change), '## What matters' (what the user wants to keep an eye on, in their words), '## Definitions' (how things are counted: what a return is, which currency, when the year starts). Keep it short and plain; the user reads it too.",
+    parameters: {
+      type: "object",
+      properties: {
+        project: PROJECT,
+        text: { type: "string", description: "The complete Info, as Markdown." },
+      },
+      required: ["project", "text"],
+    },
+    async run(args, ctx) {
+      const text = typeof args.text === "string" ? args.text : "";
+      const result = await ctx.sandbox().editProjectInfo(str(args.project), text);
+      if (!result.ok) return refused(result);
+      return "Saved. The Info tab shows it after the project's next run.";
+    },
+  },
+  {
     name: "edit_pipeline",
     description:
-      "Replace a project's pipeline.py with the whole new file and run it; its outputs are then written to the project's Google Sheet. It runs with the project folder as its working directory, reads data/, and ends with outputs = {\"Tab name\": Tab(table, about=..., formats=...)}. Returns each tab's size and first rows, and anything printed, or the error.",
+      "Replace a project's pipeline.py with the whole new file and run it; its outputs are then written to the project's Google Sheet. It runs with the project folder as its working directory, reads data/, and ends with outputs = {\"Tab name\": Tab(table, about=..., formats=...)}, findings = [...] and dashboard = [KPI(...), Chart(...)]. Returns each tab's size and first rows, and anything printed, or the error.",
     parameters: {
       type: "object",
       properties: {

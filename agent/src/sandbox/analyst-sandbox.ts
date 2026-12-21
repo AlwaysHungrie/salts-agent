@@ -96,6 +96,7 @@ export class AnalystSandbox extends DurableObject<Env> {
           maxOutputCells: s.sandbox_max_output_cells,
           pageRows: s.sandbox_output_page_rows,
           previewRows: s.sandbox_preview_rows,
+          maxDashboardWidgets: s.sandbox_max_dashboard_widgets,
         };
       },
       now: () => Date.now(),
@@ -168,6 +169,10 @@ export class AnalystSandbox extends DurableObject<Env> {
 
   editPipeline(owner: string, project: string, code: string) {
     return this.projects.editPipeline(owner, project, code);
+  }
+
+  editProjectInfo(project: string, text: string) {
+    return this.projects.editInfo(project, text);
   }
 
   /** `timeZone` is the agent's, for the About tab's "Last run"; "" means UTC. */

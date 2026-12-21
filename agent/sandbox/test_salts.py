@@ -79,3 +79,32 @@ def test_column_format_prefers_what_was_asked_except_integer_years_and_ids():
     assert column_format("integer", years, "Orders") == "integer"
     assert column_format("text", years, "Year") == "text"
     assert column_format("currency:USD", pd.Series([1.5]), "Sales") == "currency:USD"
+
+
+def test_kpi_and_chart_items():
+    from salts import KPI, Chart, dashboard_items
+
+    k = KPI("Sales this year", 745567.53, change=0.214)
+    assert k.item() == {"type": "kpi", "label": "Sales this year", "value": 745567.53, "change": 0.214, "format": "currency"}
+    assert KPI("Orders", 1723).item()["format"] == "integer"
+    assert KPI("Returned", 0.061, format="percent").item()["format"] == "percent"
+    assert KPI("Top region", "West").item()["format"] is None
+    c = Chart("line", "By year", x="Year", y=["Sales", "Profit"])
+    assert c.item() == {"type": "chart", "kind": "line", "tab": "By year", "x": "Year", "y": ["Sales", "Profit"], "title": "Sales, Profit by Year"}
+    cols = {"By year": ["Year", "Sales", "Profit"]}
+    assert dashboard_items(None, cols, 12) == []
+    assert dashboard_items([k, c], cols, 12) == [k.item(), c.item()]
+    with pytest.raises(ValueError, match="not an output tab"):
+        dashboard_items([Chart("pie", "Missing", x="Year", y="Sales")], cols, 12)
+    with pytest.raises(ValueError, match="'Margin' not in 'By year'"):
+        dashboard_items([Chart("column", "By year", x="Year", y="Margin")], cols, 12)
+    with pytest.raises(ValueError, match="allows 1"):
+        dashboard_items([k, c], cols, 1)
+    with pytest.raises(ValueError, match="only KPI"):
+        dashboard_items(["x"], cols, 12)
+    with pytest.raises(ValueError, match="pie chart takes one"):
+        Chart("pie", "By year", x="Year", y=["Sales", "Profit"])
+    with pytest.raises(ValueError, match="not one of"):
+        Chart("funnel", "By year", x="Year", y="Sales")
+    with pytest.raises(ValueError, match="change must be a number"):
+        KPI("Sales", 1, change="up")

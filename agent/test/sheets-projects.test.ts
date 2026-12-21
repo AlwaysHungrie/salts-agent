@@ -10,6 +10,8 @@ import {
   RUNNER,
   dataFileName,
   aboutTab,
+  dashboardTab,
+  infoTab,
   slugOf,
   starterPipeline,
 } from "../src/sandbox/projects";
@@ -23,6 +25,7 @@ import {
   numberFormatOf,
   columnWidths,
   shown,
+  chartRequest,
   type OutputTab,
 } from "../src/sandbox/sheet-writer";
 
@@ -96,7 +99,13 @@ function fakeSheets(over: Partial<ProjectSheets> = {}) {
 function service(
   life = fakeLife().life,
   sheets = fakeSheets().sheets,
-  limits = { maxProjects: 20, maxOutputCells: 2_000_000, pageRows: 50, previewRows: 1 }
+  limits = {
+    maxProjects: 20,
+    maxOutputCells: 2_000_000,
+    pageRows: 50,
+    previewRows: 1,
+    maxDashboardWidgets: 12,
+  }
 ) {
   const kv = new Map<string, unknown>();
   const staged = new Map<string, string>();
@@ -151,9 +160,21 @@ const MANIFEST = JSON.stringify([
     notes: ["", "Sum of Sales."],
   },
 ]);
+const DASHBOARD = [
+  { type: "kpi", label: "Sales", value: 15, change: 0.2, format: "currency" },
+  {
+    type: "chart",
+    kind: "column",
+    tab: "By region",
+    x: "Region",
+    y: ["Sales"],
+    title: "Sales by region",
+  },
+];
 const OUTPUTS = {
   "sales/manifest.json": MANIFEST,
   "sales/findings.json": JSON.stringify(["West sells the most (By region)."]),
+  "sales/dashboard.json": JSON.stringify(DASHBOARD),
   "sales/0.json": JSON.stringify([
     ["Region", "Sales"],
     ["West", 10],
@@ -202,6 +223,7 @@ describe("projects", () => {
       maxOutputCells: 1,
       pageRows: 1,
       previewRows: 1,
+      maxDashboardWidgets: 12,
     });
     await svc.create("me@x.com", "Sales", "tok");
     expect(await svc.create("me@x.com", "sales", "tok")).toMatchObject({ ok: false });
@@ -256,7 +278,7 @@ describe("running a project", () => {
     const { svc, staged, sent } = service(f.life, s.sheets);
     await svc.create("me@x.com", "Sales", "tok");
     const ran = await svc.run("me@x.com", "Sales", "");
-    expect(f.execs[0]).toEqual(["python", RUNNER, "sales", "2000000"]);
+    expect(f.execs[0]).toEqual(["python", RUNNER, "sales", "2000000", "12"]);
     expect(ran).toMatchObject({
       ok: true,
       run: "run-1",
@@ -278,8 +300,19 @@ describe("running a project", () => {
     expect(s.pushes).toEqual([]);
     expect(sent).toEqual([{ project: "sales", run: "run-1" }]);
     const tabs = JSON.parse(staged.get("sales/run-1.json")!) as OutputTab[];
-    expect(tabs.map((t) => t.title)).toEqual(["About", "Orders (data)", "By region"]);
-    expect(tabs[2].formats).toEqual([null, "currency"]);
+    expect(tabs.map((t) => t.title)).toEqual([
+      "About",
+      "Dashboard",
+      "Info",
+      "Orders (data)",
+      "By region",
+    ]);
+    expect(tabs[1]).toMatchObject({
+      kind: "dashboard",
+      cells: [["Sales"], [15], [0.2]],
+      widgets: DASHBOARD,
+    });
+    expect(tabs[4].formats).toEqual([null, "currency"]);
     expect(svc.list()[0].sheet).toMatchObject({ run: "run-1", state: "updating" });
   });
 
@@ -307,6 +340,13 @@ describe("running a project", () => {
     await svc.run("me@x.com", "Sales", "");
     const about = (JSON.parse(staged.get("sales/run-1.json")!) as OutputTab[])[0];
     expect(about.kind).toBe("about");
+    expect(about.cells.map((r) => r[0]).slice(3, 8)).toEqual([
+      "Tab",
+      "Dashboard",
+      "Info",
+      "Orders (data)",
+      "By region",
+    ]);
     expect(about.cells).toContainEqual([
       "Orders (data)",
       "Raw data from orders.csv, as uploaded. 2 rows.",
@@ -317,20 +357,49 @@ describe("running a project", () => {
     ]);
   });
 
-  it("opens the About tab with the pipeline's findings, and puts column notes on the tab", async () => {
+  it("puts the brief and the pipeline's findings on the Info tab, and column notes on the tab", async () => {
     const { svc, staged } = service(fakeLife({ outputs: OUTPUTS }).life);
+    await svc.create("me@x.com", "Sales", "tok");
+    expect(svc.editInfo("Sales", "# Sales\n\n## What matters\n- Returns\n")).toEqual({ ok: true });
+    await svc.run("me@x.com", "Sales", "");
+    const tabs = JSON.parse(staged.get("sales/run-1.json")!) as OutputTab[];
+    const info = tabs[2];
+    expect(info.kind).toBe("about");
+    const rows = info.cells.map((r) => r[0]);
+    expect(rows.indexOf("What matters")).toBeLessThan(rows.indexOf("What we found"));
+    expect(info.cells).toContainEqual(["", "• Returns"]);
+    expect(info.cells).toContainEqual(["", "1. West sells the most (By region)."]);
+    expect(tabs[0].cells.map((r) => r[0])).not.toContain("What we found");
+    expect(tabs[4].notes).toEqual(["", "Sum of Sales."]);
+  });
+
+  it("starts the Info from a template whose hints are left off the tab, and bounds it", async () => {
+    const { svc } = service();
+    await svc.create("me@x.com", "Sales", "tok");
+    expect(svc.list()[0].info).toContain("## What matters");
+    const tab = infoTab(svc.list()[0].info!, []);
+    expect(tab.cells.map((r) => r[0])).toEqual([
+      "Info",
+      "",
+      "What this is",
+      "",
+      "What matters",
+      "",
+      "Definitions",
+    ]);
+    expect(svc.editInfo("Sales", "   ")).toMatchObject({ ok: false });
+    expect(svc.editInfo("Sales", "x".repeat(9000))).toMatchObject({ ok: false });
+    expect(svc.editInfo("Nope", "x")).toMatchObject({ ok: false });
+  });
+
+  it("leaves the Dashboard out when the pipeline has none", async () => {
+    const outputs = { ...OUTPUTS, "sales/dashboard.json": "[]" };
+    const { svc, staged } = service(fakeLife({ outputs }).life);
     await svc.create("me@x.com", "Sales", "tok");
     await svc.run("me@x.com", "Sales", "");
     const tabs = JSON.parse(staged.get("sales/run-1.json")!) as OutputTab[];
-    const rows = tabs[0].cells.map((r) => r[0]);
-    expect(rows.indexOf("What we found")).toBeLessThan(rows.indexOf("Tab"));
-    expect(tabs[0].cells).toContainEqual(["", "1. West sells the most (By region)."]);
-    expect(tabs[2].notes).toEqual(["", "Sum of Sales."]);
-  });
-
-  it("leaves out the findings section when the pipeline has none", () => {
-    const tab = aboutTab("Sales", 0, "", [], [{ title: "T", about: "x" }]);
-    expect(tab.cells.map((r) => r[0])).not.toContain("What we found");
+    expect(tabs.map((t) => t.title)).toEqual(["About", "Info", "Orders (data)", "By region"]);
+    expect(tabs[0].cells.map((r) => r[0])).not.toContain("Dashboard");
   });
 
   it("writes a queued run to the sheet, keeps its hashes, and marks the sheet up to date", async () => {
@@ -342,10 +411,16 @@ describe("running a project", () => {
       ok: true,
       outcome: "written",
     });
-    expect(s.pushes[0].tabs.map((t) => t.title)).toEqual(["About", "Orders (data)", "By region"]);
+    expect(s.pushes[0].tabs.map((t) => t.title)).toEqual([
+      "About",
+      "Dashboard",
+      "Info",
+      "Orders (data)",
+      "By region",
+    ]);
     expect(staged.size).toBe(0);
     expect(svc.list()[0]).toMatchObject({
-      tab_names: ["About", "Orders (data)", "By region"],
+      tab_names: ["About", "Dashboard", "Info", "Orders (data)", "By region"],
       sheet: { run: "run-1", state: "done" },
     });
     // The next write starts from these hashes, so unchanged tabs are not rewritten.
@@ -497,20 +572,11 @@ describe("helpers", () => {
   });
 
   it("styles the About tab's rows: title, shaded sections, the explanation muted and last", () => {
-    const tab = aboutTab(
-      "Sales",
-      0,
-      "",
-      ["West sells the most (T)."],
-      [{ title: "T", about: "x" }]
-    );
+    const tab = aboutTab("Sales", 0, "", [{ title: "T", about: "x" }]);
     const styled = tab.cells.map((r, i) => [r[0], tab.styles?.[i] ?? null]);
     expect(styled).toEqual([
       ["Sales", "title"],
       ["Last run", null],
-      ["", null],
-      ["What we found", "section"],
-      ["", null],
       ["", null],
       ["Tab", "section"],
       ["T", null],
@@ -519,12 +585,30 @@ describe("helpers", () => {
     ]);
   });
 
+  it("lays the Dashboard's tiles out in the grid, label over value over change", () => {
+    const tab = dashboardTab([
+      { type: "kpi", label: "Sales", value: 15, change: 0.2, format: "currency" },
+      { type: "kpi", label: "Top region", value: "West", change: null, format: null },
+      { type: "chart", kind: "line", tab: "T", x: "Year", y: ["Sales"], title: "Sales" },
+    ]);
+    expect(tab).toMatchObject({
+      title: "Dashboard",
+      kind: "dashboard",
+      cells: [
+        ["Sales", "Top region"],
+        [15, "West"],
+        [0.2, ""],
+      ],
+    });
+    expect(tab.widgets).toHaveLength(3);
+  });
+
   it("dates the About tab's last run in the agent's time zone, UTC when it has none", () => {
     const at = Date.UTC(2026, 11, 20, 9, 5);
-    const tab = aboutTab("Sales", at, "Asia/Kolkata", [], [{ title: "T", about: "" }]);
+    const tab = aboutTab("Sales", at, "Asia/Kolkata", [{ title: "T", about: "" }]);
     expect(tab.cells[1]).toEqual(["Last run", "20 Dec 2026, 14:35 (Asia/Kolkata)"]);
     expect(tab.cells.at(-3)).toEqual(["T", "—"]);
-    expect(aboutTab("Sales", at, "", [], [])).toMatchObject({
+    expect(aboutTab("Sales", at, "", [])).toMatchObject({
       cells: expect.arrayContaining([["Last run", "20 Dec 2026, 09:05 (UTC)"]]),
     });
   });
@@ -537,7 +621,7 @@ describe("helpers", () => {
 describe("pushing outputs to a sheet", () => {
   const MIN_WIDTH = 64;
   type Call = { url: string; method: string; body: Record<string, unknown> };
-  function stubSheets(existing: string[]) {
+  function stubSheets(existing: string[], charts: Record<string, number[]> = {}) {
     const calls: Call[] = [];
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = String(input);
@@ -546,9 +630,12 @@ describe("pushing outputs to a sheet", () => {
         method: init?.method ?? "GET",
         body: init?.body ? JSON.parse(String(init.body)) : {},
       });
-      if (url.includes("?fields=sheets.properties")) {
+      if (url.includes("?fields=sheets(properties")) {
         return Response.json({
-          sheets: existing.map((title, i) => ({ properties: { sheetId: i, title, index: i } })),
+          sheets: existing.map((title, i) => ({
+            properties: { sheetId: i, title, index: i },
+            charts: (charts[title] ?? []).map((chartId) => ({ chartId })),
+          })),
         });
       }
       return Response.json({});
@@ -581,7 +668,7 @@ describe("pushing outputs to a sheet", () => {
     expect(pushed.written).toEqual(["Orders", "Pivot"]);
     expect(pushed.removed).toEqual(["Sheet1"]);
     expect(calls.map((c) => `${c.method} ${c.url.replace(SHEETS_API, "")}`)).toEqual([
-      "GET /S?fields=sheets.properties(sheetId,title,index)",
+      "GET /S?fields=sheets(properties(sheetId,title,index),charts.chartId)",
       "POST /S:batchUpdate",
       "POST /S/values:batchUpdate",
     ]);
@@ -637,6 +724,93 @@ describe("pushing outputs to a sheet", () => {
     expect(shown(1234.5, "integer")).toBe("1,235");
     expect(shown(1234.5, "currency")).toBe("1,234.50");
     expect(shown(null, "currency")).toBe("");
+  });
+
+  it("draws the Dashboard: old charts gone, tiles formatted, charts anchored on their tabs", async () => {
+    const calls = stubSheets(["Dashboard", "By year"], { Dashboard: [77] });
+    const byYear: OutputTab = {
+      title: "By year",
+      kind: "output",
+      cells: [
+        ["Year", "Sales", "Profit"],
+        [2023, 1, 2],
+        [2024, 3, 4],
+      ],
+      formats: ["plain", "currency", "currency"],
+    };
+    const dashboard = dashboardTab([
+      { type: "kpi", label: "Sales", value: 3, change: 2, format: "currency" },
+      { type: "kpi", label: "Profit", value: 4, change: -0.5, format: "currency" },
+      {
+        type: "chart",
+        kind: "line",
+        tab: "By year",
+        x: "Year",
+        y: ["Sales", "Profit"],
+        title: "Sales",
+      },
+      { type: "chart", kind: "pie", tab: "By year", x: "Year", y: ["Sales"], title: "Share" },
+      { type: "chart", kind: "bar", tab: "Missing", x: "Year", y: ["Sales"], title: "Gone" },
+    ]);
+    await pushOutputs("tok", "S", [dashboard, byYear], {});
+    const requests = calls[1].body.requests as Record<string, Record<string, unknown>>[];
+    const text = JSON.stringify(requests);
+    expect(text).toContain('"deleteEmbeddedObject":{"objectId":77}');
+    expect(text).toContain('"fontSize":22');
+    expect(text).toContain('"pixelSize":200');
+    expect(text).toContain('"pattern":"+0.0% \\"vs previous\\";-0.0% \\"vs previous\\""');
+    const charts = requests.filter((r) => "addChart" in r);
+    expect(charts).toHaveLength(2);
+    const byYearId = 1; // the stub numbers existing tabs in order: Dashboard 0, By year 1
+    const line = charts[0].addChart.chart as {
+      spec: { basicChart: { chartType: string; series: unknown[]; domains: unknown[] } };
+      position: { overlayPosition: { anchorCell: { rowIndex: number; columnIndex: number } } };
+    };
+    expect(line.spec.basicChart.chartType).toBe("LINE");
+    expect(line.spec.basicChart.series).toHaveLength(2);
+    expect(JSON.stringify(line.spec.basicChart.domains)).toContain(
+      `"sheetId":${byYearId},"startRowIndex":0,"endRowIndex":3,"startColumnIndex":0,"endColumnIndex":1`
+    );
+    expect(line.position.overlayPosition.anchorCell).toEqual({
+      sheetId: expect.any(Number),
+      rowIndex: 4,
+      columnIndex: 0,
+    });
+    const pie = charts[1].addChart.chart as {
+      spec: { pieChart: object };
+      position: { overlayPosition: { anchorCell: { rowIndex: number; columnIndex: number } } };
+    };
+    expect(pie.spec.pieChart).toBeDefined();
+    expect(pie.position.overlayPosition.anchorCell).toMatchObject({ rowIndex: 4, columnIndex: 3 });
+  });
+
+  it("redraws the Dashboard when a tab its charts point at is rewritten", async () => {
+    const calls = stubSheets(["Dashboard", "T"]);
+    const t: OutputTab = {
+      title: "T",
+      kind: "output",
+      cells: [
+        ["Year", "Sales"],
+        [2023, 1],
+      ],
+    };
+    const dashboard = dashboardTab([
+      { type: "chart", kind: "line", tab: "T", x: "Year", y: ["Sales"], title: "Sales" },
+    ]);
+    const first = await pushOutputs("tok", "S", [dashboard, t], {});
+    const changedT = {
+      ...t,
+      cells: [
+        ["Year", "Sales"],
+        [2023, 2],
+      ],
+    };
+    const second = await pushOutputs("tok", "S", [dashboard, changedT], first.hashes);
+    expect(second.written).toEqual(["T", "Dashboard"]);
+    expect(calls.length).toBeGreaterThan(3);
+    expect(
+      chartRequest(dashboard.widgets![0] as never, 1, 0, 0, { tabs: new Map(), ids: new Map() })
+    ).toBeUndefined();
   });
 
   it("notes each header cell, blank ones too, so a dropped note goes away", async () => {
@@ -866,6 +1040,34 @@ describe("the tools", () => {
     expect(out).toContain("Pivot: 1 rows × 2 columns\nRegion\tSales\nWest\t10");
     expect(out).not.toContain("more rows");
     expect(out).toContain("Ran. The sheet is updating: https://docs.google.com/spreadsheets/d/S");
+  });
+
+  it("saves a project's Info and shows it under the project in the list", async () => {
+    const saved: string[] = [];
+    const ctx = {
+      sandbox: () => ({
+        editProjectInfo: async (_p: string, text: string) => {
+          saved.push(text);
+          return { ok: true };
+        },
+        listProjects: async () => [
+          {
+            name: "Sales",
+            sheet_url: "https://docs.google.com/spreadsheets/d/S",
+            tab_names: ["About"],
+            last_run_at: 0,
+            info: "## What matters\n- Returns",
+          },
+        ],
+      }),
+    } as unknown as ToolContext;
+    expect(await tool("edit_project_info").run({ project: "Sales", text: "## x" }, ctx)).toMatch(
+      /^Saved/
+    );
+    expect(saved).toEqual(["## x"]);
+    expect(await tool("list_projects").run({}, ctx)).toBe(
+      "- Sales | sheet: https://docs.google.com/spreadsheets/d/S (not written yet) | tabs: About | last run: never\n  Info:\n    ## What matters\n    - Returns"
+    );
   });
 
   it("copies only a file shared in this chat", async () => {

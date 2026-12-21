@@ -178,3 +178,84 @@ def column_format(asked, series, name):
     if asked == "integer" and guess == "plain":
         return "plain"
     return asked or guess
+
+
+CHART_KINDS = ("line", "column", "bar", "pie", "area", "scatter")
+
+
+class KPI:
+    """One number on the Dashboard: its label, value, and the change against the period before.
+
+    change is a fraction (0.21 for +21%) or None. format is one of FORMATS or currency:<code>;
+    when None it is inferred from the label and value, as a column's would be.
+    """
+
+    def __init__(self, label, value, change=None, format=None):
+        if not isinstance(label, str) or not label.strip():
+            raise ValueError("A KPI needs a label.")
+        value = plain(value)
+        if not isinstance(value, (int, float, str)) or isinstance(value, bool):
+            raise ValueError(f"KPI {label!r}: the value must be a number or text, not {type(value).__name__}.")
+        change = plain(change)
+        if change is not None and (not isinstance(change, (int, float)) or isinstance(change, bool)):
+            raise ValueError(f"KPI {label!r}: change must be a number (a fraction such as 0.21) or None.")
+        if format is not None and format not in FORMATS and not (isinstance(format, str) and CURRENCY.match(format)):
+            raise ValueError(f"KPI {label!r}: format {format!r} is not one of {', '.join(FORMATS)} or currency:<ISO code>.")
+        if format is None and isinstance(value, (int, float)):
+            format = infer_format(pd.Series([value]), label)
+        self.label, self.value, self.change, self.format = label.strip(), value, change, format
+
+    def item(self):
+        return {"type": "kpi", "label": self.label, "value": self.value, "change": self.change, "format": self.format}
+
+
+class Chart:
+    """One native Sheets chart on the Dashboard, drawn from an output tab's columns.
+
+    kind: line, column, bar, pie, area or scatter. tab: an output's name. x: the column of
+    labels (or the x axis); y: one column name, or a list for several series (pie takes one).
+    """
+
+    def __init__(self, kind, tab, x, y, title=None):
+        if kind not in CHART_KINDS:
+            raise ValueError(f"Chart kind {kind!r} is not one of {', '.join(CHART_KINDS)}.")
+        if not isinstance(tab, str) or not tab.strip():
+            raise ValueError("A Chart needs the name of the output tab it draws from.")
+        ys = [y] if isinstance(y, str) else list(y or [])
+        if not isinstance(x, str) or not ys or not all(isinstance(c, str) for c in ys):
+            raise ValueError(f"Chart on {tab!r}: x must be a column name and y a column name or a list of them.")
+        if kind == "pie" and len(ys) != 1:
+            raise ValueError(f"Chart on {tab!r}: a pie chart takes one y column.")
+        self.kind, self.tab, self.x, self.y = kind, tab.strip(), x, ys
+        self.title = str(title).strip() if title else f"{', '.join(ys)} by {x}"
+
+    def item(self):
+        return {"type": "chart", "kind": self.kind, "tab": self.tab, "x": self.x, "y": self.y, "title": self.title}
+
+
+def dashboard_items(value, columns, max_widgets):
+    """The dashboard as JSON can hold it, checked against the output tabs' columns.
+
+    value: the pipeline's `dashboard` (a list of KPI and Chart, or None). columns: each
+    output tab's header, by tab name. Raises ValueError saying what is wrong.
+    """
+    if value is None:
+        return []
+    if not isinstance(value, (list, tuple)):
+        raise ValueError("dashboard must be a list of KPI(...) and Chart(...).")
+    if len(value) > max_widgets:
+        raise ValueError(f"dashboard has {len(value)} widgets; this deployment allows {max_widgets}.")
+    items = []
+    for w in value:
+        if isinstance(w, Chart):
+            if w.tab not in columns:
+                raise ValueError(f"Chart {w.title!r} draws from {w.tab!r}, which is not an output tab. Outputs: {', '.join(columns) or 'none'}.")
+            missing = [c for c in [w.x, *w.y] if c not in columns[w.tab]]
+            if missing:
+                raise ValueError(f"Chart {w.title!r}: {', '.join(map(repr, missing))} not in {w.tab!r}, whose columns are {', '.join(columns[w.tab])}.")
+            items.append(w.item())
+        elif isinstance(w, KPI):
+            items.append(w.item())
+        else:
+            raise ValueError(f"dashboard holds a {type(w).__name__}; only KPI(...) and Chart(...) belong there.")
+    return items
