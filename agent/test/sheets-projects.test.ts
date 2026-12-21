@@ -21,6 +21,8 @@ import {
   trashSpreadsheet,
   pushOutputs,
   numberFormatOf,
+  columnWidths,
+  shown,
   type OutputTab,
 } from "../src/sandbox/sheet-writer";
 
@@ -322,7 +324,7 @@ describe("running a project", () => {
     const tabs = JSON.parse(staged.get("sales/run-1.json")!) as OutputTab[];
     const rows = tabs[0].cells.map((r) => r[0]);
     expect(rows.indexOf("What we found")).toBeLessThan(rows.indexOf("Tab"));
-    expect(tabs[0].cells).toContainEqual(["1.", "West sells the most (By region)."]);
+    expect(tabs[0].cells).toContainEqual(["", "1. West sells the most (By region)."]);
     expect(tabs[2].notes).toEqual(["", "Sum of Sales."]);
   });
 
@@ -508,7 +510,7 @@ describe("helpers", () => {
       ["Last run", null],
       ["", null],
       ["What we found", "section"],
-      ["1.", null],
+      ["", null],
       ["", null],
       ["Tab", "section"],
       ["T", null],
@@ -533,6 +535,7 @@ describe("helpers", () => {
 });
 
 describe("pushing outputs to a sheet", () => {
+  const MIN_WIDTH = 64;
   type Call = { url: string; method: string; body: Record<string, unknown> };
   function stubSheets(existing: string[]) {
     const calls: Call[] = [];
@@ -581,7 +584,6 @@ describe("pushing outputs to a sheet", () => {
       "GET /S?fields=sheets.properties(sheetId,title,index)",
       "POST /S:batchUpdate",
       "POST /S/values:batchUpdate",
-      "POST /S:batchUpdate",
     ]);
     const requests = calls[1].body.requests as Record<string, Record<string, unknown>>[];
     expect(requests.slice(0, 5).map((r) => Object.keys(r)[0])).toEqual([
@@ -601,7 +603,31 @@ describe("pushing outputs to a sheet", () => {
     );
     const data = calls[2].body.data as { range: string; values: unknown[][] }[];
     expect(data[1]).toEqual({ range: "'Pivot'!A1", values: [["B"], ["'=1+1"]] });
-    expect(Object.keys((calls[3].body.requests as object[])[0])).toEqual(["autoResizeDimensions"]);
+    expect(JSON.stringify(requests)).toContain('"bottom":{"style":"SOLID"');
+    expect(JSON.stringify(requests)).toContain('"horizontalAlignment":"RIGHT"');
+    expect(JSON.stringify(requests)).toContain(`"pixelSize":${MIN_WIDTH}`);
+  });
+
+  it("sizes columns to the widest value they show, header included, within limits", () => {
+    const tab: OutputTab = {
+      title: "T",
+      cells: [
+        ["Year", "Returned Orders %", "Sales", "Product Name"],
+        [2023, 0.053, 494040.2121, "x".repeat(200)],
+        [2024, 0.058, 1.5, "short"],
+      ],
+      formats: ["plain", "percent", "currency:USD", null],
+    };
+    const [year, pct, sales, name] = columnWidths(tab);
+    expect(year).toBe(MIN_WIDTH);
+    expect(pct).toBe(Math.round("Returned Orders %".length * 1.1 * 7 + 22));
+    expect(sales).toBe(Math.round("$494,040.21".length * 7 + 22));
+    expect(name).toBe(400);
+    expect(shown(0.0533, "percent")).toBe("5.3%");
+    expect(shown(2023, "plain")).toBe("2023");
+    expect(shown(1234.5, "integer")).toBe("1,235");
+    expect(shown(1234.5, "currency")).toBe("1,234.50");
+    expect(shown(null, "currency")).toBe("");
   });
 
   it("notes each header cell, blank ones too, so a dropped note goes away", async () => {
@@ -649,10 +675,8 @@ describe("pushing outputs to a sheet", () => {
     expect(requests).toContain('"pixelSize":180');
     expect(requests).toContain('"pixelSize":640');
     expect(requests).toContain('"hideGridlines":false');
-    const fit = (
-      calls[3].body.requests as { autoResizeDimensions: { dimensions: { endIndex: number } } }[]
-    )[0];
-    expect(fit.autoResizeDimensions.dimensions.endIndex).toBe(1);
+    expect(requests).toContain('"wrapStrategy":"OVERFLOW_CELL"');
+    expect(calls).toHaveLength(3);
   });
 
   it("trashes a sheet in Drive, counting one already gone as done", async () => {

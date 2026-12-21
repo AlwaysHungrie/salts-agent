@@ -145,7 +145,7 @@ export function aboutTab(
   if (findings.length) {
     add(["", ""]);
     add(["What we found", ""], "section");
-    findings.forEach((f, i) => add([`${i + 1}.`, f]));
+    findings.forEach((f, i) => add(["", `${i + 1}. ${f}`]));
   }
   add(["", ""]);
   add(["Tab", "What it shows, and how it is worked out"], "section");

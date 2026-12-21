@@ -1,7 +1,7 @@
 /**
  * A project's Google Sheet, written from the Worker with the user's token: the sandbox
  * has no internet, so its outputs come back here and go to Google from here. Only tabs
- * whose data changed since the last push are rewritten, in at most five calls whatever the count.
+ * whose data changed since the last push are rewritten, in at most four calls whatever the count.
  */
 
 export const SHEETS_API = "https://sheets.googleapis.com/v4/spreadsheets";
@@ -40,6 +40,16 @@ const ABOUT_LABEL_WIDTH = 180;
 const ABOUT_TEXT_WIDTH = 640;
 const GREY = { red: 0.93, green: 0.93, blue: 0.93 };
 const MUTED = { red: 0.4, green: 0.4, blue: 0.4 };
+const RULE = { red: 0.7, green: 0.7, blue: 0.7 };
+
+/** Column widths, in pixels: from this to that, sized to the longest value shown. */
+const MIN_COLUMN_WIDTH = 64;
+const MAX_COLUMN_WIDTH = 400;
+/** About how wide a character is at the sheet's 10pt default, and the room either side. */
+const CHAR_WIDTH = 7;
+const CELL_PADDING = 22;
+/** How many rows are measured for a column's width; past them the widest so far stands. */
+const WIDTH_SAMPLE_ROWS = 500;
 
 type Json = Record<string, unknown>;
 
@@ -145,6 +155,44 @@ const CURRENCY_SYMBOLS: Record<string, string> = {
   ZAR: "R ",
 };
 
+/** Whether a format shows numbers, which sit on the right of their cells. */
+export const isNumeric = (format: string | null | undefined) =>
+  !!format && format !== "text" && format !== "date" && numberFormatOf(format) !== undefined;
+
+/** About what a value looks like once its format is applied: enough to size the column. */
+export function shown(v: unknown, format: string | null | undefined): string {
+  if (v === null || v === undefined) return "";
+  if (typeof v !== "number" || !isNumeric(format)) return String(v);
+  if (format === "percent") return `${(v * 100).toFixed(1)}%`;
+  if (format === "plain") return String(Math.trunc(v));
+  if (format === "integer") return Math.round(v).toLocaleString("en-US");
+  const money = v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return format?.startsWith("currency:") ? `$${money}` : money;
+}
+
+/**
+ * Each column's width in pixels: the widest of its header and the values it shows, with room
+ * either side, between the limits. Measured here rather than fitted by Sheets, whose fit
+ * clips bold headers and their note markers.
+ */
+export function columnWidths(t: OutputTab): number[] {
+  const cols = Math.max(t.cells[0]?.length ?? 1, 1);
+  const widths: number[] = [];
+  for (let col = 0; col < cols; col++) {
+    let chars = 0;
+    const last = Math.min(t.cells.length, WIDTH_SAMPLE_ROWS + 1);
+    for (let row = 0; row < last; row++) {
+      const text = shown(t.cells[row]?.[col], t.formats?.[col]);
+      const longest = Math.max(...text.split("\n").map((line) => line.length));
+      // A bold header runs wider than its letter count says.
+      chars = Math.max(chars, row === 0 ? longest * 1.1 : longest);
+    }
+    const px = Math.round(chars * CHAR_WIDTH + CELL_PADDING);
+    widths.push(Math.min(MAX_COLUMN_WIDTH, Math.max(MIN_COLUMN_WIDTH, px)));
+  }
+  return widths;
+}
+
 /** The Sheets number format for a column format, or undefined for one this code does not know. */
 export function numberFormatOf(format: string): Json | undefined {
   const code = /^currency:([A-Z]{3})$/.exec(format)?.[1];
@@ -153,6 +201,61 @@ export function numberFormatOf(format: string): Json | undefined {
     return { type: "CURRENCY", pattern: `[$${symbol}]#,##0.00` };
   }
   return NUMBER_FORMATS[format];
+}
+
+/** A table's header row: its notes, bold on grey with a rule under it, and the column widths. */
+function headerRequests(t: OutputTab, sheetId: number, cols: number): Json[] {
+  const requests: Json[] = [];
+  // Every header cell's note is set, blank ones too, so a note a column lost goes away.
+  requests.push({
+    updateCells: {
+      range: {
+        sheetId,
+        startRowIndex: 0,
+        endRowIndex: 1,
+        startColumnIndex: 0,
+        endColumnIndex: cols,
+      },
+      rows: [{ values: Array.from({ length: cols }, (_, i) => ({ note: t.notes?.[i] ?? "" })) }],
+      fields: "note",
+    },
+  });
+  requests.push({
+    repeatCell: {
+      range: { sheetId, startRowIndex: 0, endRowIndex: 1 },
+      cell: {
+        userEnteredFormat: {
+          textFormat: { bold: true },
+          backgroundColor: GREY,
+          verticalAlignment: "MIDDLE",
+          wrapStrategy: "CLIP",
+        },
+      },
+      fields: "userEnteredFormat(textFormat.bold,backgroundColor,verticalAlignment,wrapStrategy)",
+    },
+  });
+  requests.push({
+    updateBorders: {
+      range: {
+        sheetId,
+        startRowIndex: 0,
+        endRowIndex: 1,
+        startColumnIndex: 0,
+        endColumnIndex: cols,
+      },
+      bottom: { style: "SOLID", width: 1, color: RULE },
+    },
+  });
+  columnWidths(t).forEach((pixelSize, col) =>
+    requests.push({
+      updateDimensionProperties: {
+        range: { sheetId, dimension: "COLUMNS", startIndex: col, endIndex: col + 1 },
+        properties: { pixelSize },
+        fields: "pixelSize",
+      },
+    })
+  );
+  return requests;
 }
 
 /**
@@ -179,32 +282,7 @@ function formatRequests(t: OutputTab, sheetId: number): Json[] {
     },
   });
   if (t.kind === "about") return [...requests, ...aboutRequests(t, sheetId, bold)];
-  // Every header cell's note is set, blank ones too, so a note a column lost goes away.
-  requests.push({
-    updateCells: {
-      range: {
-        sheetId,
-        startRowIndex: 0,
-        endRowIndex: 1,
-        startColumnIndex: 0,
-        endColumnIndex: cols,
-      },
-      rows: [{ values: Array.from({ length: cols }, (_, i) => ({ note: t.notes?.[i] ?? "" })) }],
-      fields: "note",
-    },
-  });
-  requests.push({
-    repeatCell: {
-      range: { sheetId, startRowIndex: 0, endRowIndex: 1 },
-      cell: {
-        userEnteredFormat: {
-          textFormat: { bold: true },
-          backgroundColor: { red: 0.95, green: 0.95, blue: 0.95 },
-        },
-      },
-      fields: "userEnteredFormat(textFormat.bold,backgroundColor)",
-    },
-  });
+  requests.push(...headerRequests(t, sheetId, cols));
   (t.formats ?? []).forEach((format, col) => {
     const numberFormat = format && col < cols ? numberFormatOf(format) : undefined;
     if (!numberFormat) return;
@@ -219,6 +297,20 @@ function formatRequests(t: OutputTab, sheetId: number): Json[] {
         },
         cell: { userEnteredFormat: { numberFormat } },
         fields: "userEnteredFormat.numberFormat",
+      },
+    });
+    if (!isNumeric(format)) return;
+    requests.push({
+      repeatCell: {
+        range: {
+          sheetId,
+          startRowIndex: 0,
+          endRowIndex: 1,
+          startColumnIndex: col,
+          endColumnIndex: col + 1,
+        },
+        cell: { userEnteredFormat: { horizontalAlignment: "RIGHT" } },
+        fields: "userEnteredFormat.horizontalAlignment",
       },
     });
   });
@@ -271,8 +363,8 @@ function aboutRequests(t: OutputTab, sheetId: number, bold: (range: Json) => Jso
       requests.push(
         row(
           i,
-          { textFormat: { bold: true, fontSize: 18 } },
-          "userEnteredFormat.textFormat(bold,fontSize)"
+          { textFormat: { bold: true, fontSize: 18 }, wrapStrategy: "OVERFLOW_CELL" },
+          "userEnteredFormat(textFormat.bold,textFormat.fontSize,wrapStrategy)"
         )
       );
     if (style === "section")
@@ -410,23 +502,6 @@ export async function pushOutputs(
         data: changed.map((t) => ({
           range: `${quoteTab(t.title)}!A1`,
           values: values.get(t.title),
-        })),
-      },
-    });
-    // Widths fit what was written, so they come after it.
-    await sheetsFetch(token, `${SHEETS_API}/${spreadsheetId}:batchUpdate`, {
-      method: "POST",
-      body: {
-        requests: changed.map((t) => ({
-          autoResizeDimensions: {
-            dimensions: {
-              sheetId: ids.get(t.title),
-              dimension: "COLUMNS",
-              startIndex: 0,
-              // About's text column keeps its set width, so its long lines wrap.
-              endIndex: t.kind === "about" ? 1 : Math.max(t.cells[0]?.length ?? 1, 1),
-            },
-          },
         })),
       },
     });

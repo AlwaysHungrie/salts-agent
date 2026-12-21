@@ -599,7 +599,8 @@ stores the run in R2 (`SANDBOX_WORKSPACES`, `sheet-runs/<agent>/<slug>/<run>.jso
 waits on Google. The queue handler (`sandbox/sheet-updates.ts`) has the agent's sandbox
 write the run with the user's token from the registry (refreshed once if Google refuses
 it) via `sheet-writer.ts`: only tabs whose data hash changed are rewritten and formatted
-(header row, column number formats, fitted widths), in at most five calls whatever their
+(header row with a bottom rule and number headers on the right, column number formats,
+widths sized to the longest value shown), in at most four calls whatever their
 number; tabs no output names are dropped; text starting with `=` is written as text, never
 as a formula. A run a newer one replaced is skipped, one project's writes never overlap
 (a second is retried), and a failed write is retried by the queue (`max_retries` 5). The
