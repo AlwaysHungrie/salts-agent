@@ -608,6 +608,15 @@ describe("pushing outputs to a sheet", () => {
     expect(JSON.stringify(requests)).toContain(`"pixelSize":${MIN_WIDTH}`);
   });
 
+  it("rewrites an unchanged tab when the writer's formatting version moved", async () => {
+    const calls = stubSheets(["Orders"]);
+    const first = await pushOutputs("tok", "S", [tabs[0]], {});
+    const stale = { Orders: first.hashes.Orders.replace(/^./, (c) => (c === "0" ? "1" : "0")) };
+    expect((await pushOutputs("tok", "S", [tabs[0]], first.hashes)).written).toEqual([]);
+    expect((await pushOutputs("tok", "S", [tabs[0]], stale)).written).toEqual(["Orders"]);
+    expect(calls.length).toBeGreaterThan(1);
+  });
+
   it("sizes columns to the widest value they show, header included, within limits", () => {
     const tab: OutputTab = {
       title: "T",

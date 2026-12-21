@@ -42,6 +42,12 @@ const GREY = { red: 0.93, green: 0.93, blue: 0.93 };
 const MUTED = { red: 0.4, green: 0.4, blue: 0.4 };
 const RULE = { red: 0.7, green: 0.7, blue: 0.7 };
 
+/**
+ * Bump when the formatting this file applies changes: it is part of every tab's hash, so
+ * tabs whose data did not change are still rewritten with the new look on their next run.
+ */
+export const FORMAT_VERSION = 2;
+
 /** Column widths, in pixels: from this to that, sized to the longest value shown. */
 const MIN_COLUMN_WIDTH = 64;
 const MAX_COLUMN_WIDTH = 400;
@@ -392,6 +398,7 @@ async function hashOf(tab: OutputTab): Promise<string> {
     "SHA-256",
     new TextEncoder().encode(
       JSON.stringify([
+        FORMAT_VERSION,
         tab.cells,
         tab.formats ?? null,
         tab.kind ?? null,
