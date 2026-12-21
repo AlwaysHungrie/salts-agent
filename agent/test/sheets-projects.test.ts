@@ -648,7 +648,7 @@ describe("pushing outputs to a sheet", () => {
     expect(requests).toContain('"wrapStrategy":"WRAP"');
     expect(requests).toContain('"pixelSize":180');
     expect(requests).toContain('"pixelSize":640');
-    expect(requests).toContain('"hideGridlines":true');
+    expect(requests).toContain('"hideGridlines":false');
     const fit = (
       calls[3].body.requests as { autoResizeDimensions: { dimensions: { endIndex: number } } }[]
     )[0];

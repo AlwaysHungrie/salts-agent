@@ -231,6 +231,7 @@ function formatRequests(t: OutputTab, sheetId: number): Json[] {
 /**
  * The About tab as a page rather than a table: a wide label column that never wraps and a
  * fixed-width text column, the title large, section headings shaded, asides in grey.
+ * Gridlines stay on, as on every tab.
  */
 function aboutRequests(t: OutputTab, sheetId: number, bold: (range: Json) => Json): Json[] {
   const width = (index: number, pixelSize: number) => ({
@@ -364,7 +365,8 @@ export async function pushOutputs(
     rowCount: Math.max(t.cells.length, 2),
     columnCount: Math.max(t.cells[0]?.length ?? 1, 1),
     frozenRowCount: t.kind === "about" ? 0 : 1,
-    hideGridlines: t.kind === "about",
+    // Stated, not left alone: a tab once written without gridlines gets them back.
+    hideGridlines: false,
   });
   const requests: Json[] = changed.map((t) =>
     existing.has(t.title)

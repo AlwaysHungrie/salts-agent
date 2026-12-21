@@ -608,7 +608,7 @@ project records where its sheet stands (updating, up to date, or the last failur
 `wrangler queues create salt-agent-sheet-updates` (and `-staging`).
 
 The sheet reads like one built by hand. An About tab comes first, laid out as a page
-(gridlines off, a 180px label column and a 640px wrapped text column, the title at 18pt,
+(a 180px label column and a 640px wrapped text column, the title at 18pt,
 section rows shaded, the explanation in grey last; `aboutTab` marks each row's style and
 `sheet-writer.ts` applies it): last run (in the agent's `time_zone`, UTC when unset), the
 pipeline's `findings` (3 to 5 plain sentences, each naming its tab, computed in pandas so
